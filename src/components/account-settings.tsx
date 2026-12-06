@@ -58,7 +58,7 @@ function linkErrorMessage(code: string) {
 }
 
 /** Accord pour partager les lignes validées avec la base Luka. */
-function ShareSection({ initial }: { initial: boolean }) {
+function ShareSection({ initial, premium }: { initial: boolean; premium: boolean }) {
   const [share, setShare] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status>(null);
@@ -81,19 +81,29 @@ function ShareSection({ initial }: { initial: boolean }) {
       title="Base Luka"
       desc="Les informations publiques d'établissements que tu valides (nom, téléphone, adresse, site…) rejoignent la base commune de Luka et rendent les collectes de tous plus rapides et plus fiables. Jamais de données sur des personnes, ni tes fichiers importés sans ton accord."
     >
-      <label className="flex items-start gap-2.5 text-[13.5px]">
-        <input type="checkbox" className="mt-0.5 size-4 accent-[var(--accent)]" checked={share} disabled={busy} onChange={(e) => toggle(e.target.checked)} />
-        <span>
-          Partager les lignes que je valide avec la base Luka
-          <span className="block text-[12px] text-muted">
-            Modifiable aussi collecte par collecte. Désactiver arrête le partage de toutes tes collectes. Détails dans la{" "}
-            <Link href="/confidentialite" className="underline underline-offset-2">
-              politique de confidentialité
-            </Link>
-            .
+      {!premium ? (
+        <p className="text-[13.5px]">
+          En formule gratuite, les lignes que tu valides dans tes collectes rejoignent toujours la base : c&apos;est la contrepartie de la
+          gratuité. Tes fichiers importés ne sont partagés que si tu le demandes.{" "}
+          <Link href="/premium" className="font-medium underline underline-offset-2">
+            Garder tes collectes privées : Premium
+          </Link>
+        </p>
+      ) : (
+        <label className="flex items-start gap-2.5 text-[13.5px]">
+          <input type="checkbox" className="mt-0.5 size-4 accent-[var(--accent)]" checked={share} disabled={busy} onChange={(e) => toggle(e.target.checked)} />
+          <span>
+            Partager les lignes que je valide avec la base Luka
+            <span className="block text-[12px] text-muted">
+              Modifiable aussi collecte par collecte. Désactiver arrête le partage de toutes tes collectes. Détails dans la{" "}
+              <Link href="/confidentialite" className="underline underline-offset-2">
+                politique de confidentialité
+              </Link>
+              .
+            </span>
           </span>
-        </span>
-      </label>
+        </label>
+      )}
       <Feedback status={status} />
     </Section>
   );
@@ -330,7 +340,7 @@ export function AccountSettings(p: Props) {
         </Section>
       )}
 
-      <ShareSection initial={p.shareData} />
+      <ShareSection initial={p.shareData} premium={p.user.premium} />
 
       <Section
         icon={LogOut}

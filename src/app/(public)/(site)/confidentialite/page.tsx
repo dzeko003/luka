@@ -86,9 +86,10 @@ export default function Page() {
               </p>
               <ul>
                 <li>
-                  <strong>Les lignes que tu valides</strong>, si tu l&apos;acceptes. Ce partage est activé par défaut pour les nouvelles
-                  collectes ; tu peux le désactiver à tout moment dans Mon compte, ou collecte par collecte. Un fichier que tu importes pour
-                  le compléter n&apos;est jamais partagé sans que tu coches la case prévue.
+                  <strong>Les lignes que tu valides</strong>. En formule gratuite, ce partage est la contrepartie de la gratuité : les
+                  lignes validées de tes collectes rejoignent toujours la base. En formule Premium, tu peux garder tes collectes privées,
+                  dans Mon compte ou collecte par collecte. Un fichier que tu importes pour le compléter n&apos;est jamais partagé sans que
+                  tu coches la case prévue, quelle que soit ta formule.
                 </li>
                 <li>
                   <strong>Les contributions</strong> : les fichiers que tu envoies volontairement depuis la page Contribuer, vérifiés par

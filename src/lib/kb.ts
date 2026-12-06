@@ -163,6 +163,12 @@ export async function ingestValidatedRows(collecteId: string, rowIds?: string[])
   return upsertEntities(records, "collecte");
 }
 
+/**
+ * Partage avec la base publique : obligatoire pour une collecte en formule gratuite (contrepartie de la gratuité),
+ * au choix en Premium. Un fichier importé pour être complété reste toujours au choix : il peut contenir des données privées.
+ */
+export const canKeepPrivate = (plan: string, kind: string) => plan === "premium" || kind === "enrichissement";
+
 /** Lance l'ingestion sans faire attendre l'utilisateur ; une erreur n'a aucun effet sur lui. */
 export function ingestLater(collecteId: string, rowIds?: string[]) {
   void ingestValidatedRows(collecteId, rowIds).catch((e) => console.error(`[base] ingestion impossible : ${(e as Error).message}`));

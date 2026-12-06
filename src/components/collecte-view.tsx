@@ -89,12 +89,15 @@ function RefreshPanel({
   options,
   onChange,
   onShare,
+  canPrivate,
   onShowChanges,
 }: {
   collecte: Collecte;
   options: string[];
   onChange: (refresh: Collecte["refresh"]) => Promise<string | null>;
   onShare: (share: boolean) => Promise<string | null>;
+  /** Faux en formule gratuite : les lignes validées d'une collecte rejoignent toujours la base. */
+  canPrivate: boolean;
   onShowChanges: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -131,20 +134,30 @@ function RefreshPanel({
           )}
         </p>
         {err && <p className="mt-1 text-xs text-danger">{err}</p>}
-        <label className="mt-2 flex items-center gap-2 text-xs text-muted">
-          <input
-            type="checkbox"
-            className="size-3.5 accent-[var(--accent)]"
-            checked={collecte.shareData}
-            disabled={busy}
-            onChange={async (e) => {
-              setBusy(true);
-              setErr(await onShare(e.target.checked));
-              setBusy(false);
-            }}
-          />
-          Partager les lignes validées avec la base Luka (informations publiques d&apos;établissements uniquement)
-        </label>
+        {canPrivate || !collecte.shareData ? (
+          <label className="mt-2 flex items-center gap-2 text-xs text-muted">
+            <input
+              type="checkbox"
+              className="size-3.5 accent-[var(--accent)]"
+              checked={collecte.shareData}
+              disabled={busy}
+              onChange={async (e) => {
+                setBusy(true);
+                setErr(await onShare(e.target.checked));
+                setBusy(false);
+              }}
+            />
+            Partager les lignes validées avec la base Luka (informations publiques d&apos;établissements uniquement)
+          </label>
+        ) : (
+          <p className="mt-2 text-xs text-muted">
+            Les lignes validées enrichissent la base publique de Luka (informations d&apos;établissements uniquement), en échange de la
+            gratuité.{" "}
+            <Link href="/premium" className="font-medium text-accent hover:underline">
+              Garder une collecte privée : Premium
+            </Link>
+          </p>
+        )}
       </div>
       <select
         className="input w-auto py-1.5 text-[13px]"
@@ -222,6 +235,7 @@ export function CollecteView({ id }: { id: string }) {
   const [confirmBulk, setConfirmBulk] = useState<Row["status"] | null>(null);
   const [filter, setFilter] = useState<Filter>("");
   const [refreshOptions, setRefreshOptions] = useState<string[]>([]);
+  const [canPrivate, setCanPrivate] = useState(false);
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState(""); // recherche envoyée au serveur (après une courte pause de frappe)
   const [page, setPage] = useState(1);
@@ -236,6 +250,7 @@ export function CollecteView({ id }: { id: string }) {
     setCounts(json.counts);
     setQueuePosition(json.queuePosition);
     setRefreshOptions(json.refreshOptions ?? []);
+    setCanPrivate(Boolean(json.canPrivate));
   }, [id]);
 
   const loadRows = useCallback(async () => {
@@ -336,7 +351,7 @@ export function CollecteView({ id }: { id: string }) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ shareData }),
     });
-    if (!res.ok) return "Réglage impossible";
+    if (!res.ok) return ((await res.json().catch(() => ({}))).error as string) ?? "Réglage impossible";
     setCollecte((c) => c && { ...c, shareData });
     return null;
   }
@@ -457,6 +472,7 @@ export function CollecteView({ id }: { id: string }) {
           options={refreshOptions}
           onChange={setRefresh}
           onShare={setShare}
+          canPrivate={canPrivate}
           onShowChanges={() => {
             setFilter("changements");
             setPage(1);

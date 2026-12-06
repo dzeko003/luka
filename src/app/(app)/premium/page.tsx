@@ -18,6 +18,7 @@ const plans = (premium: boolean) => [
       "Organisations, personnalités et sites connus (Wikidata)",
       "Statistiques officielles (Banque mondiale, OMS, FAO)",
       "Export CSV et JSON",
+      "Les lignes validées enrichissent la base publique",
     ],
   },
   {
@@ -31,6 +32,7 @@ const plans = (premium: boolean) => [
       `${limits.premium.collectesPerDay} collectes par jour`,
       "Paiement par Mobile Money (MTN, Airtel)",
       "Export Excel et carte des lieux",
+      "Collectes privées : tes résultats restent hors de la base publique",
     ],
   },
 ];
