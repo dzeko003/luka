@@ -10,16 +10,17 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$(readlink -f "$0")")"
 
-# 1. Réception : appelé par SSH, on met à jour compose.yaml et ce script, puis on relance la nouvelle version
+# 1. Réception : appelé par SSH, on met à jour compose.yaml, ce script et celui de la sauvegarde, puis on relance la nouvelle version
 if [[ ${1:-} != --run ]]; then
     read -r version actor extra <<<"${SSH_ORIGINAL_COMMAND:-${*:-}}"
     [[ -z ${extra:-} && ${version:-} =~ ^[0-9a-f]{40}$ ]] || { echo "Version invalide." >&2; exit 2; }
     [[ ${actor:-} =~ ^[A-Za-z0-9-]{1,39}$ ]] || { echo "Utilisateur invalide." >&2; exit 2; }
     IFS= read -r token || token=""
     incoming=$(mktemp -d)
-    tar -xzf - -C "$incoming" --no-same-owner --no-same-permissions compose.yaml deploy.sh
+    tar -xzf - -C "$incoming" --no-same-owner --no-same-permissions compose.yaml deploy.sh backup.sh
     install -m 640 "$incoming/compose.yaml" compose.yaml
     install -m 750 "$incoming/deploy.sh" deploy.sh
+    install -m 750 "$incoming/backup.sh" backup.sh
     rm -rf "$incoming"
     REGISTRY_TOKEN=$token exec ./deploy.sh --run "$version" "$actor"
 fi

@@ -1,0 +1,8 @@
+[Unit]
+Description=Sauvegarde chiffrée de la base Luka hors du serveur
+ConditionPathExists=/home/berenis/luka/backup.env
+
+[Service]
+Type=oneshot
+User=berenis
+ExecStart=/home/berenis/luka/backup.sh
