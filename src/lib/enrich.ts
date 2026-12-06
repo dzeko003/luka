@@ -387,7 +387,7 @@ export async function runEnrichment(c: CollecteRecord) {
 
     // Sites web des établissements (contacts) puis, en Premium, pages Facebook et comptes Instagram
     await enrichFromWebsites(c, rows);
-    const socialPlan: PlacesPlan = { zones: [], filters: [], searches: [], mapping: plan.mapping, known: false };
+    const socialPlan: PlacesPlan = { zones: [], filters: [], searches: [], mapping: plan.mapping, categories: [], known: false };
     if (budget && budget.left >= 0.05 && Object.keys(plan.mapping).length) await enrichFromSocial(c, socialPlan, rows, budget);
 
     for (const r of rows) {
