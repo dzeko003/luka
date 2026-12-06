@@ -136,7 +136,7 @@ jobs:
         env:
           REGISTRY_TOKEN: ${{ github.token }}
         run: |
-          { printf '%s\n' "$REGISTRY_TOKEN"; tar -czf - -C deploy compose.yaml deploy.sh; } |
+          { printf '%s\n' "$REGISTRY_TOKEN"; tar -czf - -C deploy compose.yaml deploy.sh backup.sh; } |
             ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
               "berenis@$VPS_HOST" "$GITHUB_SHA $GITHUB_ACTOR"
       - name: Vérification depuis l'extérieur
