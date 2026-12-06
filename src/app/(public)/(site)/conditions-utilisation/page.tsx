@@ -126,10 +126,11 @@ export default function Page() {
                 n&apos;est partagé que si tu le demandes explicitement.
               </p>
               <p>
-                En envoyant une contribution, tu garantis que les données sont publiques ou que tu as le droit de les partager, qu&apos;elles
+                En envoyant une contribution ou en proposant une correction, tu garantis que les données sont publiques ou que tu as le droit de les partager, qu&apos;elles
                 ne concernent pas des personnes privées, et tu autorises Luka à les vérifier, les corriger, les combiner avec d&apos;autres
                 sources et les publier dans la base publique, sans contrepartie. Luka peut refuser ou retirer une contribution
-                à tout moment.
+                à tout moment. Une correction ne s&apos;applique qu&apos;après vérification par l&apos;équipe ; une fiche retirée à la
+                demande de la personne concernée n&apos;est plus recréée.
               </p>
             </>
           ),

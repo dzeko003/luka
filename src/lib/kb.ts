@@ -89,11 +89,17 @@ export async function upsertEntities(records: KbRecord[], src: string): Promise<
   for (let i = 0; i < valid.length; i += 200) {
     const batch = valid.slice(i, i + 200);
     const keys = [...new Set(batch.map((r) => kbKey(r.name, r.city)))];
-    const existing = await db.select().from(e).where(and(isPlace, inArray(e.key, keys)));
+    const [existing, removed] = await Promise.all([
+      db.select().from(e).where(and(isPlace, inArray(e.key, keys))),
+      db.select({ key: schema.kbRemoved.key }).from(schema.kbRemoved).where(and(eq(schema.kbRemoved.type, "lieu"), inArray(schema.kbRemoved.key, keys))),
+    ]);
     const byKey = new Map(existing.map((e) => [e.key, e]));
+    // Une fiche retirée (demande de retrait, donnée fausse) n'est jamais recréée
+    const gone = new Set(removed.map((r) => r.key));
 
     for (const r of batch) {
       const key = kbKey(r.name, r.city);
+      if (gone.has(key)) continue;
       const incoming: Record<string, KbValue> = {};
       for (const [f, v] of Object.entries(r.fields)) {
         if (!(isKbField(f) || isExtraKey(f)) || v === undefined || v === null || String(v).trim() === "") continue;
@@ -254,7 +260,13 @@ export async function upsertEntity(input: EntityInput, src: string): Promise<str
     incoming[f] = { v: typeof v === "number" ? v : String(v).trim().slice(0, 2000), n: 1, at: now, src, url: input.url ?? null };
   }
   const key = entityKey(input.type, name, { city, fields: input.fields });
-  const [old] = await db.select().from(e).where(and(eq(e.type, input.type), eq(e.key, key)));
+  const r = schema.kbRemoved;
+  const [[old], [removed]] = await Promise.all([
+    db.select().from(e).where(and(eq(e.type, input.type), eq(e.key, key))),
+    db.select({ id: r.id }).from(r).where(and(eq(r.type, input.type), eq(r.key, key))),
+  ]);
+  // Une fiche retirée n'est jamais recréée
+  if (removed) return null;
   if (!old) {
     const [created] = await db
       .insert(e)
