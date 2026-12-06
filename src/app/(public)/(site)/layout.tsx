@@ -9,6 +9,7 @@ function Header() {
         <div className="flex items-center gap-10">
           <Logo />
           <nav className="hidden items-center gap-8 text-[15px] text-[#242424] lg:flex">
+            <Link href="/explorer" className="hover:text-(--violet)">Explorer</Link>
             <Link href="/#demo" className="hover:text-(--violet)">Démo</Link>
             <Link href="/#pour-qui" className="hover:text-(--violet)">Pour qui</Link>
             <Link href="/#fonctionnement" className="hover:text-(--violet)">Comment ça marche</Link>
@@ -32,7 +33,7 @@ function Header() {
 
 function Footer() {
   const cols = [
-    { t: "Produit", l: [["Démo", "/#demo"], ["Comment ça marche", "/#fonctionnement"], ["Tarifs", "/#formules"], ["Questions", "/#faq"]] },
+    { t: "Produit", l: [["Explorer la base", "/explorer"], ["Démo", "/#demo"], ["Comment ça marche", "/#fonctionnement"], ["Tarifs", "/#formules"], ["Questions", "/#faq"]] },
     { t: "Compte", l: [["Connexion", "/connexion"], ["Créer un compte", "/inscription"]] },
     { t: "Légal", l: [["Conditions d'utilisation", "/conditions-utilisation"], ["Confidentialité", "/confidentialite"]] },
   ];
