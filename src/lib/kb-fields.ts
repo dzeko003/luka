@@ -152,6 +152,8 @@ const OTHER_LABELS: Record<string, string> = {
   orcid: "ORCID",
   affiliation: "Affiliation",
   page_profil: "Page de profil",
+  wikidata: "Wikidata",
+  fonction: "Fonction",
 };
 
 /**
@@ -191,12 +193,12 @@ export type Relation = (typeof RELATIONS)[number];
 
 /** Champs gardés pour les types autres que les lieux (ceux-ci reprennent KB_FIELDS). */
 const PUBLICATION_FIELDS = ["date", "annee", "revue", "doi", "discipline", "resume", "langue", "type_document", "lien", "openalex"] as const;
-const ORGANISATION_FIELDS = ["sigle", "pays", "type", "description", "adresse", "ville", "telephone", "site_web", "email", "openalex", "ror"] as const;
+const ORGANISATION_FIELDS = ["sigle", "pays", "type", "description", "adresse", "ville", "telephone", "site_web", "email", "openalex", "ror", "wikidata"] as const;
 /**
  * Une personne n'est gardée que sous son identité professionnelle publique (telle qu'elle signe ses travaux).
  * Jamais de téléphone, d'e-mail, d'adresse ni de photo : ces champs ne figurent pas dans la liste.
  */
-const PERSONNE_FIELDS = ["orcid", "discipline", "affiliation", "page_profil", "openalex"] as const;
+const PERSONNE_FIELDS = ["orcid", "discipline", "affiliation", "fonction", "page_profil", "openalex", "wikidata"] as const;
 
 export const ENTITY_FIELDS: Record<EntityType, readonly string[]> = {
   lieu: KB_FIELDS,
@@ -212,11 +214,11 @@ const idOf = (v: unknown) =>
   String(v ?? "")
     .trim()
     .toLowerCase()
-    .replace(/^https?:\/\/(dx\.)?(doi\.org|orcid\.org|openalex\.org|ror\.org)\//, "");
+    .replace(/^https?:\/\/(dx\.)?(doi\.org|orcid\.org|openalex\.org|ror\.org|www\.wikidata\.org\/wiki)\//, "");
 
 /**
  * Clé unique d'une fiche dans son type. Un lieu garde la clé historique nom|ville ; les autres types
- * préfèrent un identifiant public (DOI, ORCID, OpenAlex, ROR) et se rabattent sur le nom.
+ * préfèrent un identifiant public (DOI, ORCID, OpenAlex, ROR, Wikidata) et se rabattent sur le nom.
  */
 export function entityKey(type: EntityType, name: string, opts: { city?: string | null; fields?: Record<string, unknown> } = {}): string {
   const f = opts.fields ?? {};
@@ -227,8 +229,8 @@ export function entityKey(type: EntityType, name: string, opts: { city?: string 
     case "publication":
       return by("doi", "openalex") ?? `titre:${norm(name)}|${norm(f.annee ?? String(f.date ?? "").slice(0, 4))}`;
     case "personne":
-      return by("orcid", "openalex") ?? `nom:${norm(name)}|${norm(f.affiliation)}`;
+      return by("orcid", "openalex", "wikidata") ?? `nom:${norm(name)}|${norm(f.affiliation)}`;
     case "organisation":
-      return by("ror", "openalex") ?? `nom:${norm(name)}|${norm(opts.city ?? f.pays)}`;
+      return by("ror", "openalex", "wikidata") ?? `nom:${norm(name)}|${norm(opts.city ?? f.pays)}`;
   }
 }

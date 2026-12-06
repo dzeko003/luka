@@ -23,7 +23,10 @@ const plier = (s: unknown) =>
   String(s ?? "")
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
-    .toLowerCase();
+    .toLowerCase()
+    // « Marien-Ngouabi » et « Marien Ngouabi » désignent la même chose
+    .replace(/[-‐-―'’]/g, " ")
+    .replace(/\s+/g, " ");
 
 const vide = (v: unknown) => v === null || v === undefined || String(v).trim() === "";
 const hote = (url: string | null) => {

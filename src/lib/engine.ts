@@ -3,6 +3,7 @@ import { db, schema } from "@/db";
 import type { ColumnDef, LogEntry } from "@/db/schema";
 import { apify, tavilyKey, tierLimits } from "./config";
 import { apifyAvailable, facebookPages, instagramProfiles, instagramUsername, searchGoogleMaps } from "./connectors/apify";
+import { type EntityKind, searchEntities, WIKIDATA_ATTRIBUTION, WIKIDATA_FIELDS, type WikidataEntity, type WikidataField } from "./connectors/wikidata";
 import { OPENALEX_ATTRIBUTION, resolveDisciplines, SCHOLAR_FIELDS, type ScholarField, searchWorks, type Work } from "./connectors/openalex";
 import { OSM_ATTRIBUTION, searchOsmPlaces, type OsmFilter } from "./connectors/osm";
 import { PLACE_FIELDS, placeFieldOf, type Place, type PlaceField } from "./connectors/places";
@@ -13,7 +14,7 @@ import type { SourceDocument } from "./connectors/types";
 import { chatJson } from "./llm";
 import { collecteMail, sendMail } from "./mailer";
 import { notify } from "./notifications";
-import { cityOfZone, entityToPlace, findInCity, ingestWorks } from "./kb";
+import { cityOfZone, entityToPlace, findInCity, ingestWikidata, ingestWorks } from "./kb";
 import { mergeRefresh, refreshDone, refreshReset } from "./refresh";
 import { reportError } from "./monitoring";
 import { loadSettings } from "./settings";
@@ -72,12 +73,15 @@ export type PlacesPlan = {
   /** Recherches à taper dans Google Maps (« restaurant », « hôtel »…) */
   searches: string[];
   mapping: Record<string, PlaceField>;
+  /** Institutions ou sites connus par leur nom (banques, universités, clubs, patrimoine) : Wikidata est aussi consulté. */
+  known: boolean;
 };
 
 /** L'IA décide si la demande porte sur des lieux et la traduit pour les sources cartographiques. */
 async function planPlaces(c: CollecteRecord): Promise<PlacesPlan | null> {
   const { data } = await chatJson<{
     lieux?: boolean;
+    connus?: boolean;
     zones?: unknown[];
     filtres?: { cle?: string; valeurs?: unknown[] }[];
     recherches?: unknown[];
@@ -88,10 +92,13 @@ async function planPlaces(c: CollecteRecord): Promise<PlacesPlan | null> {
         role: "system",
         content:
           "Tu prépares une recherche de lieux sur des cartes (OpenStreetMap et Google Maps). Réponds uniquement en JSON :\n" +
-          '{"lieux": true|false, "zones": ["Ville, Pays"], "filtres": [{"cle": "amenity", "valeurs": ["restaurant"]}], ' +
+          '{"lieux": true|false, "connus": true|false, "zones": ["Ville, Pays"], "filtres": [{"cle": "amenity", "valeurs": ["restaurant"]}], ' +
           '"recherches": ["restaurant"], "colonnes": {"<nom_colonne>": "<champ>"}}\n' +
           "- lieux = true seulement si la demande porte sur des lieux physiques qu'on trouve sur une carte " +
           "(établissements, commerces, services, équipements, bâtiments publics…).\n" +
+          "- connus = true si la demande vise des institutions ou des sites qu'une encyclopédie connaît par leur nom " +
+          "(banques, universités et grandes écoles, clubs sportifs, sièges d'entreprises, ambassades, parcs nationaux, " +
+          "sites du patrimoine), false pour des commerces et services de quartier (pharmacies, restaurants, boutiques…).\n" +
           "- zones : les villes, régions ou pays concernés, avec le pays (ex. « Brazzaville, République du Congo »).\n" +
           "- filtres : clés et valeurs de tags OpenStreetMap standards (amenity, tourism, shop, leisure, office, " +
           "healthcare, craft…), en minuscules, avec toutes les valeurs utiles (ex. bar, pub, nightclub pour les bars).\n" +
@@ -131,7 +138,7 @@ async function planPlaces(c: CollecteRecord): Promise<PlacesPlan | null> {
   }
   // La première colonne identifie la ligne : sans elle, les fiches seraient inutilisables
   if (!mapping[c.columns[0].name]) mapping[c.columns[0].name] = "nom";
-  return zones.length && (filters.length || searches.length) ? { zones, filters, searches, mapping } : null;
+  return zones.length && (filters.length || searches.length) ? { zones, filters, searches, mapping, known: data.connus === true } : null;
 }
 
 export function placeToRow(c: CollecteRecord, plan: PlacesPlan, p: Place, sourceTitle: string, confidence: number): ExtractedRow {
@@ -442,6 +449,125 @@ async function collectWorks(c: CollecteRecord, plan: ScholarPlan, found: RowSet)
     void ingestWorks(works).catch((e) => console.error(`[base] publications non versées : ${(e as Error).message}`));
   } catch (e) {
     await addLog(c.id, `OpenAlex ignoré : ${(e as Error).message}`, "warn");
+  }
+  await setProgress(c.id, 45);
+}
+
+/* ------------------------------------------------------------------ */
+/* Organisations, personnalités, sites : Wikidata                      */
+/* ------------------------------------------------------------------ */
+
+type EntitiesPlan = {
+  kind: EntityKind;
+  classes: string[];
+  positions: string[];
+  occupations: string[];
+  genres: string[];
+  countries: string[];
+  mapping: Record<string, WikidataField>;
+};
+
+/** L'IA décide si une encyclopédie connaît ce qui est demandé et traduit la demande pour Wikidata. */
+async function planEntities(c: CollecteRecord): Promise<EntitiesPlan | null> {
+  const { data } = await chatJson<{
+    encyclopedie?: boolean;
+    type?: unknown;
+    categories?: unknown[];
+    postes?: unknown[];
+    metiers?: unknown[];
+    genres?: unknown[];
+    pays?: unknown[];
+    colonnes?: Record<string, unknown>;
+  }>(
+    [
+      {
+        role: "system",
+        content:
+          "Tu prépares une recherche dans Wikidata, l'encyclopédie libre de données. Réponds uniquement en JSON :\n" +
+          '{"encyclopedie": true|false, "type": "organisation"|"personne"|"lieu"|"autre", "categories": ["bank"], "postes": [], ' +
+          '"metiers": [], "genres": [], "pays": ["CG"], "colonnes": {"<nom_colonne>": "<champ>"}}\n' +
+          "- encyclopedie = true si la demande liste des choses qu'une encyclopédie connaît : entreprises et institutions " +
+          "importantes, banques, opérateurs, universités et écoles, clubs, partis, ONG connues, médias, personnalités " +
+          "(dirigeants, élus, artistes, sportifs), sites, parcs, monuments, patrimoine. false pour les petits commerces, " +
+          "les statistiques, les prix, les offres commerciales, les textes de loi et l'actualité.\n" +
+          "- categories : les catégories en anglais, au singulier, telles que Wikidata les nomme " +
+          "(« bank », « association football club », « university », « engineering school », « non-governmental organization », " +
+          "« mobile network operator », « World Heritage Site », « national park »). 1 à 3, vide pour des personnes. " +
+          "Pense aux variantes que Wikidata emploie : écoles d'ingénieurs → « engineering school », « technical university », " +
+          "« institute of technology » ; universités → « university », « public university ».\n" +
+          "- postes : pour des personnes définies par un poste, son nom officiel en anglais " +
+          "(« President of the Republic of the Congo », « Prime Minister of the Republic of the Congo »).\n" +
+          "- metiers : pour des personnes définies par un métier, en anglais au singulier (« singer », « footballer », « agronomist »).\n" +
+          "- genres : genre artistique éventuel, en anglais (« Congolese rumba », « soukous »).\n" +
+          "- pays : codes ISO à deux lettres (République du Congo = CG, République démocratique du Congo = CD). " +
+          "« Congo » seul ou Brazzaville = CG.\n" +
+          `- colonnes : pour chaque colonne qu'une fiche peut remplir, le champ parmi : ${WIKIDATA_FIELDS.join(", ")}. ` +
+          "« categorie » est le genre de chose (banque, club…), « siege » le siège social, « mandats » les périodes d'un poste, " +
+          "« organisation_mere » le groupe ou la maison mère. N'inclus pas les colonnes qu'aucun champ ne couvre.",
+      },
+      { role: "user", content: `Demande : ${c.request}\n\nColonnes :\n${describeColumns(c.columns)}` },
+    ],
+    { userId: c.userId, collecteId: c.id, purpose: "plan" },
+    { maxTokens: 1000 },
+  );
+  if (!data.encyclopedie) return null;
+  const strings = (v: unknown[] | undefined) => (v ?? []).filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((x) => x.trim()).slice(0, 3);
+  const mapping: Record<string, WikidataField> = {};
+  for (const col of c.columns) {
+    const field = data.colonnes?.[col.name];
+    if (typeof field === "string" && (WIKIDATA_FIELDS as readonly string[]).includes(field)) mapping[col.name] = field as WikidataField;
+  }
+  // La première colonne identifie la ligne : c'est le nom de la fiche
+  if (!mapping[c.columns[0].name]) mapping[c.columns[0].name] = "nom";
+  const kind: EntityKind = data.type === "organisation" || data.type === "personne" || data.type === "lieu" ? data.type : "autre";
+  const plan: EntitiesPlan = {
+    kind,
+    classes: strings(data.categories),
+    positions: strings(data.postes),
+    occupations: strings(data.metiers),
+    genres: strings(data.genres),
+    countries: (data.pays ?? []).filter((p): p is string => typeof p === "string").map((p) => p.trim().toUpperCase()).filter((p) => /^[A-Z]{2}$/.test(p)),
+    mapping,
+  };
+  return plan.classes.length || plan.positions.length || plan.occupations.length || plan.genres.length ? plan : null;
+}
+
+function entityToRow(c: CollecteRecord, plan: EntitiesPlan, w: WikidataEntity): ExtractedRow {
+  const data: Record<string, Value> = {};
+  for (const col of c.columns) {
+    const field = plan.mapping[col.name];
+    data[col.name] = field ? normalizeValue(w.fields[field], col.type) : null;
+  }
+  return { data, sourceUrl: w.url, sourceTitle: WIKIDATA_ATTRIBUTION, confidence: 0.85 };
+}
+
+/** Analyse la demande pour Wikidata puis y cherche les fiches ; false si Wikidata ne convient pas. */
+async function collectFromWikidata(c: CollecteRecord, found: RowSet): Promise<boolean> {
+  let entities: EntitiesPlan | null = null;
+  try {
+    entities = await planEntities(c);
+  } catch (e) {
+    await addLog(c.id, `Analyse Wikidata ignorée : ${(e as Error).message}`, "warn");
+  }
+  if (!entities) return false;
+  await collectEntities(c, entities, found);
+  return true;
+}
+
+/** Fiches trouvées sur Wikidata ; organisations et personnalités alimentent aussi la base commune. */
+async function collectEntities(c: CollecteRecord, plan: EntitiesPlan, found: RowSet) {
+  const what = [...plan.classes, ...plan.positions, ...plan.occupations, ...plan.genres].join(", ");
+  await addLog(c.id, `Wikidata : ${what}${plan.countries.length ? ` · ${plan.countries.join(", ")}` : ""}…`);
+  try {
+    const { entities } = await searchEntities(
+      { kind: plan.kind, classes: plan.classes, positions: plan.positions, occupations: plan.occupations, genres: plan.genres, countries: plan.countries, max: c.maxRows - found.size },
+      (m) => addLog(c.id, m),
+    );
+    found.add(entities.map((w) => entityToRow(c, plan, w)));
+    await addLog(c.id, `Wikidata : ${entities.length} fiche(s) trouvée(s).`);
+    void ingestWikidata(plan.kind, entities).catch((e) => console.error(`[base] fiches Wikidata non versées : ${(e as Error).message}`));
+  } catch (e) {
+    await addLog(c.id, `Wikidata ignoré : ${(e as Error).message}`, "warn");
   }
   await setProgress(c.id, 45);
 }
@@ -855,6 +981,10 @@ export async function runCollecte(collecteId: string) {
   // Sources payantes : uniquement pour les collectes Premium, avec un plafond de dépense
   const budget = c.tier === "premium" && apifyAvailable() ? new Budget(apify.maxUsdPerCollecte) : null;
   let plan: PlacesPlan | null = null;
+  // Source structurée qui a répondu (pour le journal)
+  let source = "lieu(x) trouvé(s) sur les cartes";
+  // Part de la demande qu'une source structurée doit couvrir pour se passer de la recherche web
+  let enough = 0.3;
 
   try {
     const docs: SourceDocument[] = [];
@@ -870,6 +1000,8 @@ export async function runCollecte(collecteId: string) {
     if (plan) {
       await db.update(schema.collectes).set({ zone: plan.zones[0] }).where(eq(schema.collectes.id, c.id));
       await fromKnowledgeBase(c, plan, found);
+      // Institutions connues : Wikidata donne les fiches de référence, les cartes complètent
+      if (plan.known) await collectFromWikidata(c, found);
       await collectPlaces(c, plan, found, budget);
     } else {
       // Pas des lieux : peut-être des publications scientifiques
@@ -879,16 +1011,26 @@ export async function runCollecte(collecteId: string) {
       } catch (e) {
         await addLog(c.id, `Analyse des publications ignorée : ${(e as Error).message}`, "warn");
       }
-      if (scholar) await collectWorks(c, scholar, found);
+      if (scholar) {
+        source = "publication(s) trouvée(s) sur OpenAlex";
+        await collectWorks(c, scholar, found);
+      } else {
+        // Ni lieux ni publications : peut-être des organisations, des personnalités ou des sites connus
+        if (await collectFromWikidata(c, found)) {
+          source = "fiche(s) trouvée(s) sur Wikidata";
+          // Wikidata connaît mal le Congo : le web complète tant que les fiches ne couvrent pas presque toute la demande
+          enough = 0.8;
+        }
+      }
     }
     const fromPlaces = found.size;
 
     // 2. Recherche web, pour compléter ce que les sources ouvertes n'ont pas donné
     if (found.size >= c.maxRows) {
       await addLog(c.id, `${found.size} ligne(s) déjà trouvée(s) : recherche web non nécessaire.`);
-    } else if (fromPlaces >= Math.min(100, c.maxRows * 0.3)) {
+    } else if (fromPlaces >= Math.min(100, c.maxRows * enough)) {
       // Les cartes (ou OpenAlex) ont déjà donné l'essentiel : la recherche web ajouterait peu de lignes pour beaucoup de temps
-      await addLog(c.id, `${fromPlaces} ${plan ? "lieu(x) trouvé(s) sur les cartes" : "publication(s) trouvée(s) sur OpenAlex"} : recherche web non nécessaire.`);
+      await addLog(c.id, `${fromPlaces} ${source} : recherche web non nécessaire.`);
     } else if (tavilyKey) {
       await addLog(c.id, "Préparation des recherches web…");
       const queries = await planQueries(c, cfg.maxQueries);
