@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
 import { cache } from "react";
 import { Contact } from "@/components/legal-page";
-import { ficheHref, type FicheField, getFiche, idOfSlug, isUrl, safeDecode, siteUrl, typeLabel } from "@/lib/fiches";
+import { ficheHref, type FicheField, getFiche, idOfSlug, isUrl, OSM_ATTRIBUTION, safeDecode, siteUrl, typeLabel } from "@/lib/fiches";
 import type { EntityType } from "@/lib/kb-fields";
 
 // Une seule lecture de la base par affichage, partagée par les métadonnées et la page
@@ -173,6 +173,15 @@ export default async function Page({ params }: PageProps<"/fiches/[slug]">) {
                   </li>
                 ))}
               </ul>
+              {f.fromOsm && (
+                <p className="mt-2 text-[13px] text-(--grey)">
+                  Données{" "}
+                  <a href={OSM_ATTRIBUTION.href} target="_blank" rel="noopener" className="text-(--violet) hover:underline">
+                    {OSM_ATTRIBUTION.text}
+                  </a>
+                  , sous licence ODbL.
+                </p>
+              )}
               <p className="mt-3 text-(--grey)">
                 Confirmée {x.confirmations} fois · mise à jour le {dateFr(x.updatedAt)}
               </p>
