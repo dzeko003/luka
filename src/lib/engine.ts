@@ -3,6 +3,7 @@ import { db, schema } from "@/db";
 import type { ColumnDef, LogEntry } from "@/db/schema";
 import { apify, tavilyKey, tierLimits } from "./config";
 import { apifyAvailable, facebookPages, instagramProfiles, instagramUsername, searchGoogleMaps } from "./connectors/apify";
+import { searchStats, STAT_FIELDS, type StatField, type StatValue } from "./connectors/stats";
 import { type EntityKind, searchEntities, WIKIDATA_ATTRIBUTION, WIKIDATA_FIELDS, type WikidataEntity, type WikidataField } from "./connectors/wikidata";
 import { OPENALEX_ATTRIBUTION, resolveDisciplines, SCHOLAR_FIELDS, type ScholarField, searchWorks, type Work } from "./connectors/openalex";
 import { OSM_ATTRIBUTION, searchOsmPlaces, type OsmFilter } from "./connectors/osm";
@@ -454,6 +455,113 @@ async function collectWorks(c: CollecteRecord, plan: ScholarPlan, found: RowSet)
 }
 
 /* ------------------------------------------------------------------ */
+/* Statistiques : Banque mondiale, OMS                                 */
+/* ------------------------------------------------------------------ */
+
+type StatsPlan = {
+  themes: string[];
+  codes: string[];
+  countries: string[];
+  from: number | null;
+  to: number | null;
+  latestOnly: boolean;
+  mapping: Record<string, StatField>;
+};
+
+/** L'IA décide si la demande porte sur des statistiques et la traduit pour la Banque mondiale et l'OMS. */
+async function planStats(c: CollecteRecord): Promise<StatsPlan | null> {
+  const year = new Date().getFullYear();
+  const { data } = await chatJson<{
+    statistiques?: boolean;
+    themes?: unknown[];
+    codes?: unknown[];
+    pays?: unknown[];
+    depuis?: unknown;
+    jusqua?: unknown;
+    derniere?: boolean;
+    colonnes?: Record<string, unknown>;
+  }>(
+    [
+      {
+        role: "system",
+        content:
+          "Tu prépares une recherche de statistiques officielles (Banque mondiale, Organisation mondiale de la santé). Réponds uniquement en JSON :\n" +
+          '{"statistiques": true|false, "themes": ["total population"], "codes": ["SP.POP.TOTL"], "pays": ["CG"], ' +
+          '"depuis": 2015|null, "jusqua": 2023|null, "derniere": true|false, "colonnes": {"<nom_colonne>": "<champ>"}}\n' +
+          "- statistiques = true si la demande veut des chiffres nationaux ou régionaux : population, économie (PIB, inflation, " +
+          "commerce), santé (paludisme, mortalité, vaccination), éducation, emploi, énergie, agriculture, environnement.\n" +
+          "- themes : chaque chiffre demandé, en anglais, avec les mots des indicateurs officiels " +
+          "(« total population », « GDP growth », « malaria incidence », « primary school enrollment »). 1 à 4.\n" +
+          "- codes : les codes d'indicateurs de la Banque mondiale que tu connais avec certitude (SP.POP.TOTL, NY.GDP.MKTP.CD…), sinon vide.\n" +
+          "- pays : codes ISO à deux lettres (République du Congo = CG, République démocratique du Congo = CD). « Congo » seul = CG.\n" +
+          `- depuis / jusqua : années demandées (nous sommes en ${year}). null si non précisé.\n` +
+          "- derniere = true si la demande ne veut que le chiffre le plus récent (pas d'évolution, pas de période).\n" +
+          `- colonnes : pour chaque colonne qu'une valeur statistique peut remplir, le champ parmi : ${STAT_FIELDS.join(", ")}. ` +
+          "Une colonne qui contient le chiffre lui-même (population, production, taux…) reçoit « valeur ». " +
+          "N'inclus pas les colonnes qu'aucun champ ne couvre.",
+      },
+      { role: "user", content: `Demande : ${c.request}\n\nColonnes :\n${describeColumns(c.columns)}` },
+    ],
+    { userId: c.userId, collecteId: c.id, purpose: "plan" },
+    { maxTokens: 900 },
+  );
+  if (!data.statistiques) return null;
+  const strings = (v: unknown[] | undefined) => (v ?? []).filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((x) => x.trim());
+  const yearOf = (v: unknown) => (typeof v === "number" && v >= 1950 && v <= year + 1 ? Math.round(v) : typeof v === "string" && /^\d{4}$/.test(v) ? Number(v) : null);
+  const mapping: Record<string, StatField> = {};
+  for (const col of c.columns) {
+    const field = data.colonnes?.[col.name];
+    if (typeof field === "string" && (STAT_FIELDS as readonly string[]).includes(field)) mapping[col.name] = field as StatField;
+  }
+  if (!Object.values(mapping).includes("valeur")) return null; // sans colonne pour le chiffre, rien à remplir
+  if (!mapping[c.columns[0].name]) mapping[c.columns[0].name] = "indicateur";
+  const plan: StatsPlan = {
+    themes: strings(data.themes).slice(0, 4),
+    codes: strings(data.codes).slice(0, 4),
+    countries: strings(data.pays).map((p) => p.toUpperCase()).filter((p) => /^[A-Z]{2}$/.test(p)),
+    from: yearOf(data.depuis),
+    to: yearOf(data.jusqua),
+    latestOnly: data.derniere === true,
+    mapping,
+  };
+  return (plan.themes.length || plan.codes.length) && plan.countries.length ? plan : null;
+}
+
+function statToRow(c: CollecteRecord, plan: StatsPlan, v: StatValue): ExtractedRow {
+  const data: Record<string, Value> = {};
+  for (const col of c.columns) {
+    const field = plan.mapping[col.name];
+    data[col.name] = field ? normalizeValue(v.fields[field], col.type) : null;
+  }
+  return { data, sourceUrl: v.url, sourceTitle: v.source, confidence: 0.95 };
+}
+
+/** Analyse la demande puis lit les statistiques officielles ; false si la demande n'en est pas. */
+async function collectStats(c: CollecteRecord, found: RowSet): Promise<boolean> {
+  let plan: StatsPlan | null = null;
+  try {
+    plan = await planStats(c);
+  } catch (e) {
+    await addLog(c.id, `Analyse des statistiques ignorée : ${(e as Error).message}`, "warn");
+  }
+  if (!plan) return false;
+  // Une ligne par indicateur, pays et année : ces colonnes distinguent les lignes
+  found.distinguishBy(c.columns.filter((col) => ["indicateur", "annee", "pays"].includes(plan.mapping[col.name] ?? "")).map((col) => col.name));
+  try {
+    const { values } = await searchStats(
+      { themes: plan.themes, codes: plan.codes, countries: plan.countries, from: plan.from, to: plan.to, latestOnly: plan.latestOnly, max: c.maxRows - found.size },
+      (m) => addLog(c.id, m),
+    );
+    found.add(values.map((v) => statToRow(c, plan, v)));
+    await addLog(c.id, `Statistiques : ${values.length} valeur(s) trouvée(s).`);
+  } catch (e) {
+    await addLog(c.id, `Statistiques ignorées : ${(e as Error).message}`, "warn");
+  }
+  await setProgress(c.id, 45);
+  return true;
+}
+
+/* ------------------------------------------------------------------ */
 /* Organisations, personnalités, sites : Wikidata                      */
 /* ------------------------------------------------------------------ */
 
@@ -829,9 +937,16 @@ class RowSet {
     return this.rows.length;
   }
 
+  /** Colonnes qui distinguent aussi deux lignes (une statistique : même indicateur, autre année ou autre pays). */
+  private extraCols: string[] = [];
+  distinguishBy(cols: string[]) {
+    this.extraCols = cols.filter((c) => c !== this.firstCol);
+  }
+
   private key(row: ExtractedRow) {
-    const k = keyOf(row.data[this.firstCol]);
-    if (!k) return "";
+    const first = keyOf(row.data[this.firstCol]);
+    if (!first) return "";
+    const k = [first, ...this.extraCols.map((c) => keyOf(row.data[c]))].join("#");
     // Deux « Hôtel Olympic » dans deux villes différentes sont deux lignes distinctes
     const city = this.cityCol ? keyOf(row.data[this.cityCol]) : "";
     return city ? `${k}|${city}` : k;
@@ -1015,8 +1130,9 @@ export async function runCollecte(collecteId: string) {
         source = "publication(s) trouvée(s) sur OpenAlex";
         await collectWorks(c, scholar, found);
       } else {
-        // Ni lieux ni publications : peut-être des organisations, des personnalités ou des sites connus
-        if (await collectFromWikidata(c, found)) {
+        // Ni lieux ni publications : des statistiques, ou des organisations, personnalités et sites connus
+        if (await collectStats(c, found)) source = "valeur(s) trouvée(s) dans les statistiques officielles";
+        else if (await collectFromWikidata(c, found)) {
           source = "fiche(s) trouvée(s) sur Wikidata";
           // Wikidata connaît mal le Congo : le web complète tant que les fiches ne couvrent pas presque toute la demande
           enough = 0.8;
