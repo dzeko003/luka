@@ -2,6 +2,7 @@ import { and, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { ColumnDef, KbValue } from "@/db/schema";
 import type { Work } from "./connectors/openalex";
+import type { EntityKind, WikidataEntity } from "./connectors/wikidata";
 import { placeFieldOf, type Place, type PlaceField } from "./connectors/places";
 import {
   acceptsField,
@@ -328,5 +329,36 @@ export async function ingestWorks(works: Work[]) {
         if (org) await linkEntities(person, "membre_de", org, src);
       }
     }
+  }
+}
+
+/**
+ * Verse dans la base des fiches Wikidata (CC0) : organisations, et personnes sous leur seule identité publique
+ * (fonction, page Wikipédia). Les lieux ont leur propre circuit (cartes) et ne sont pas versés ici.
+ */
+export async function ingestWikidata(kind: EntityKind, entities: WikidataEntity[]) {
+  if (kind !== "organisation" && kind !== "personne") return;
+  for (const w of entities) {
+    const f = w.fields;
+    if (!f.nom) continue;
+    await upsertEntity(
+      kind === "organisation"
+        ? {
+            type: "organisation",
+            name: f.nom,
+            city: f.ville?.split(", ")[0] ?? null,
+            category: f.categorie?.split(", ")[0] ?? null,
+            fields: { sigle: f.sigle, pays: f.pays, type: f.categorie, description: f.description, ville: f.ville, telephone: f.telephone, site_web: f.site_web?.split(", ")[0], email: f.email, wikidata: w.id },
+            url: w.url,
+          }
+        : {
+            type: "personne",
+            name: f.nom,
+            category: f.poste ?? f.profession?.split(", ")[0] ?? null,
+            fields: { fonction: f.poste ?? f.profession, page_profil: f.wikipedia, wikidata: w.id },
+            url: w.url,
+          },
+      "wikidata",
+    );
   }
 }

@@ -7,7 +7,7 @@ export default function Page() {
   return (
     <LegalPage
       title="Politique de confidentialité"
-      updated="26 novembre 2026"
+      updated="6 décembre 2026"
       intro={
         <p>
           Cette page explique quelles données Luka enregistre, pourquoi, avec qui elles sont partagées et comment exercer tes droits.
@@ -124,6 +124,10 @@ export default function Page() {
                 <li>
                   <strong>OpenAlex</strong>, la base ouverte des publications scientifiques : reçoit les disciplines, mots-clés, pays et
                   dates tirés d&apos;une demande de publications.
+                </li>
+                <li>
+                  <strong>Wikidata</strong>, l&apos;encyclopédie libre de données : reçoit les catégories, postes, métiers et pays tirés
+                  d&apos;une demande (par exemple « banque », « Congo »).
                 </li>
                 <li>
                   <strong>Fournisseur de modèle d&apos;IA</strong> : reçoit ta demande et le texte des pages lues, afin

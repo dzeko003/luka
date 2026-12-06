@@ -15,6 +15,7 @@ const plans = (premium: boolean) => [
       `${limits.free.maxRows} lignes maximum par collecte`,
       "OpenStreetMap, recherche web et sites des établissements",
       "Publications scientifiques et leurs auteurs (OpenAlex)",
+      "Organisations, personnalités et sites connus (Wikidata)",
       "Export CSV et JSON",
     ],
   },

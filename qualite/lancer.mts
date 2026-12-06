@@ -200,7 +200,7 @@ for (const [i, q] of cas.entries()) {
   );
   ecrireRapport();
   // Fournisseur d'IA saturé : les notes suivantes ne mesureraient que la saturation, pas la qualité
-  if (alertes.some((a) => /saturé|429/i.test(a))) {
+  if (alertes.some((a) => /Fournisseur IA saturé/i.test(a))) {
     console.log("\nFournisseur d'IA saturé (limite de requêtes atteinte) : examen arrêté. Relance plus tard les questions restantes.");
     break;
   }
