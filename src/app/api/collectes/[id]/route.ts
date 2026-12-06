@@ -2,7 +2,7 @@ import { and, count, eq, lt, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { apiUser, getOwnedCollecte, jsonError } from "@/lib/api";
-import { ingestLater } from "@/lib/kb";
+import { canKeepPrivate, ingestLater } from "@/lib/kb";
 import { isFrequency, nextRefreshDate, REFRESH_LABELS, refreshRules } from "@/lib/refresh";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -36,7 +36,8 @@ export async function GET(_req: Request, { params }: Ctx) {
   // Le fichier importé (enrichissement) peut être lourd et n'est pas affiché : il ne part pas avec chaque rafraîchissement
   const { input, ...collecte } = c;
   const refreshOptions = refreshRules(user.plan).frequencies;
-  return Response.json({ collecte: { ...collecte, inputRows: input?.length ?? null }, counts, queuePosition, refreshOptions });
+  const canPrivate = canKeepPrivate(user.plan, c.kind);
+  return Response.json({ collecte: { ...collecte, inputRows: input?.length ?? null }, counts, queuePosition, refreshOptions, canPrivate });
 }
 
 export async function DELETE(_req: Request, { params }: Ctx) {
@@ -62,6 +63,8 @@ export async function PATCH(req: Request, { params }: Ctx) {
   if (!parsed.success) return jsonError("Données invalides");
   if ("shareData" in parsed.data) {
     const { shareData } = parsed.data;
+    // Garder une collecte privée est réservé à Premium ; un fichier importé reste au choix de chacun
+    if (!shareData && !canKeepPrivate(user.plan, c.kind)) return jsonError("Garder une collecte privée est réservé à la formule Premium", 403);
     await db.update(schema.collectes).set({ shareData }).where(eq(schema.collectes.id, c.id));
     // Les lignes déjà validées rejoignent la base dès l'accord
     if (shareData) ingestLater(c.id);

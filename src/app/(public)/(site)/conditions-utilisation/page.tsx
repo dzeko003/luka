@@ -117,8 +117,10 @@ export default function Page() {
           body: (
             <>
               <p>
-                Sauf si tu le désactives (Mon compte, ou sur chaque collecte), les informations publiques d&apos;établissements contenues
-                dans les lignes que tu valides rejoignent la base commune de Luka. Cette base est publique : ses fiches sont proposées aux
+                Les informations publiques d&apos;établissements contenues dans les lignes que tu valides rejoignent la base commune de
+                Luka. En formule gratuite, ce partage est la contrepartie de la gratuité et ne peut pas être désactivé ; en formule
+                Premium, tu peux garder tes collectes privées (Mon compte, ou sur chaque collecte). Les collectes que tu avais déjà
+                gardées privées avant ce changement le restent. Cette base est publique : ses fiches sont proposées aux
                 autres utilisateurs et publiées sur le site (page Explorer), où tout le monde, y compris les moteurs de recherche, peut les
                 consulter avec leurs sources. Ton nom et tes collectes n&apos;y apparaissent jamais. Un fichier importé pour être complété
                 n&apos;est partagé que si tu le demandes explicitement.

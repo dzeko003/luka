@@ -33,8 +33,9 @@ export async function POST(req: Request) {
   const tierMax = tierLimits(tier).maxRows;
   const maxRows = Math.min(parsed.data.maxRows ?? tierMax, tierMax);
 
-  // Partage avec la base Luka : selon le réglage du compte (Mon compte), modifiable ensuite sur la collecte
-  const [{ shareData }] = await db.select({ shareData: schema.user.shareData }).from(schema.user).where(eq(schema.user.id, user.id));
+  // Partage avec la base Luka : obligatoire en formule gratuite ; en Premium, selon le réglage du compte, modifiable sur la collecte
+  const [account] = await db.select({ shareData: schema.user.shareData }).from(schema.user).where(eq(schema.user.id, user.id));
+  const shareData = tier === "premium" ? account.shareData : true;
   const [c] = await db
     .insert(schema.collectes)
     .values({ userId: user.id, title, request, columns, maxRows, tier, shareData })
