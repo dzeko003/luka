@@ -76,6 +76,22 @@ function mergeFields(old: Record<string, KbValue>, incoming: Record<string, KbVa
 }
 
 /**
+ * Revérification à la source (OpenStreetMap, Wikidata) : une valeur retrouvée est datée d'aujourd'hui sans compter
+ * une confirmation de plus ; une valeur venue de cette source et changée là-bas est remplacée ; une valeur venue
+ * d'ailleurs (collecte, contribution, correction vérifiée) est gardée ; un champ vide est complété.
+ */
+export function recheckFields(old: Record<string, KbValue>, incoming: Record<string, KbValue>, src: string, now: string) {
+  const fields = { ...old };
+  for (const [f, val] of Object.entries(incoming)) {
+    const cur = fields[f];
+    if (!cur) fields[f] = val;
+    else if (sameValue(cur.v, val.v)) fields[f] = { ...cur, at: now };
+    else if (cur.src === src) fields[f] = { ...val, n: cur.n };
+  }
+  return fields;
+}
+
+/**
  * Ajoute ou complète des lieux. Une valeur retrouvée est confirmée une fois de plus ; une valeur
  * différente remplace l'ancienne seulement si celle-ci n'a été vue qu'une fois ou est ancienne.
  */
@@ -122,7 +138,7 @@ export async function upsertEntities(records: KbRecord[], src: string): Promise<
       const fields = mergeFields(old.fields, incoming, now);
       const [saved] = await db
         .update(schema.entities)
-        .set({ fields, confirmations: old.confirmations + 1, category: old.category ?? categoryLabel(r.category ?? (incoming.categorie?.v as string | undefined)), updatedAt: new Date() })
+        .set({ fields, confirmations: old.confirmations + 1, verifiedAt: new Date(), category: old.category ?? categoryLabel(r.category ?? (incoming.categorie?.v as string | undefined)), updatedAt: new Date() })
         .where(eq(schema.entities.id, old.id))
         .returning();
       byKey.set(key, saved);
@@ -184,13 +200,35 @@ export function ingestLater(collecteId: string, rowIds?: string[]) {
   void ingestValidatedRows(collecteId, rowIds).catch((e) => console.error(`[base] ingestion impossible : ${(e as Error).message}`));
 }
 
-/** Une fiche de la base, au format des sources de lieux. Confiance : 0,8, plus 0,05 par confirmation (0,95 au plus). */
+const MONTH_MS = 30 * 86_400_000;
+/** Une fiche non retrouvée depuis plus d'un an n'est plus servie seule : d'autres sources la recoupent d'abord. */
+export const STALE_ENTITY_MS = 365 * 86_400_000;
+export const isStaleEntity = (x: { verifiedAt: Date }) => Date.now() - x.verifiedAt.getTime() > STALE_ENTITY_MS;
+
+/**
+ * Confiance d'une fiche : 0,8, plus 0,05 par confirmation (0,95 au plus). Passé 6 mois sans être retrouvée,
+ * elle perd 0,05 par trimestre, jusqu'à 0,5 : une information ancienne passe derrière une information récente.
+ */
+export function entityConfidence(x: { confirmations: number; verifiedAt: Date }) {
+  const base = Math.min(0.95, 0.8 + 0.05 * (x.confirmations - 1));
+  const months = (Date.now() - x.verifiedAt.getTime()) / MONTH_MS;
+  const decay = months > 6 ? 0.05 * Math.ceil((months - 6) / 3) : 0;
+  return Math.round(Math.max(0.5, base - decay) * 100) / 100;
+}
+
+/** Libellé de la source « Base Luka », avec la date de la dernière vérification. */
+export function baseSourceTitle(x: { confirmations: number; verifiedAt: Date }) {
+  const when = x.verifiedAt.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+  return `Base Luka (confirmé ${x.confirmations} fois, vérifié en ${when})`;
+}
+
+/** Une fiche de la base, au format des sources de lieux. */
 export function entityToPlace(x: typeof schema.entities.$inferSelect): { place: Place; confidence: number } {
   const fields: Place["fields"] = { nom: x.name, ville: x.city ?? "" };
   for (const [f, val] of Object.entries(x.fields)) fields[f as PlaceField] = val.v;
   if (x.category && !fields.categorie) fields.categorie = x.category;
   const url = Object.values(x.fields).find((v) => v.url)?.url ?? "";
-  return { place: { fields, url }, confidence: Math.min(0.95, 0.8 + 0.05 * (x.confirmations - 1)) };
+  return { place: { fields, url }, confidence: entityConfidence(x) };
 }
 
 /** Texte d'une colonne ou d'un champ, en minuscules et sans accents, pour le comparer aux mots cherchés. */
@@ -216,7 +254,7 @@ export async function findInCity(city: string, what: { categories: CategoryCode[
     .select()
     .from(e)
     .where(and(isPlace, sql`${plain(sql`${e.city}`)} = ${norm(city)}`, match))
-    .orderBy(sql`${e.confirmations} desc`)
+    .orderBy(sql`${e.verifiedAt} > now() - interval '1 year' desc`, sql`${e.confirmations} desc`)
     .limit(limit);
 }
 
@@ -256,7 +294,7 @@ export async function findEntities(type: "organisation" | "personne", what: { te
         : sql`exists (select 1 from entity_links m join kb_entities o on o.id = m.to_id where m.from_id = kb_entities.id and m.relation = 'membre_de' and ${inCountries(sql`o.fields`, what.countries)})`,
     );
   }
-  return db.select().from(e).where(and(...conds)).orderBy(sql`${e.confirmations} desc`).limit(limit);
+  return db.select().from(e).where(and(...conds)).orderBy(sql`${e.verifiedAt} > now() - interval '1 year' desc`, sql`${e.confirmations} desc`).limit(limit);
 }
 
 export type KnownWork = { entity: typeof schema.entities.$inferSelect; authors: string[]; institutions: string[]; countries: string[] };
@@ -381,7 +419,7 @@ export async function upsertEntity(input: EntityInput, src: string): Promise<str
   }
   await db
     .update(e)
-    .set({ fields: mergeFields(old.fields, incoming, now), confirmations: old.confirmations + 1, category: old.category ?? input.category ?? null, city: old.city ?? city, updatedAt: new Date() })
+    .set({ fields: mergeFields(old.fields, incoming, now), confirmations: old.confirmations + 1, verifiedAt: new Date(), category: old.category ?? input.category ?? null, city: old.city ?? city, updatedAt: new Date() })
     .where(eq(e.id, old.id));
   return old.id;
 }

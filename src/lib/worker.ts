@@ -5,6 +5,7 @@ import { limits } from "./config";
 import { runCollecte } from "./engine";
 import { queueDueRefreshes, refreshReset } from "./refresh";
 import { reportError } from "./monitoring";
+import { isReverifyHour, reverifyBase } from "./reverify";
 
 /**
  * File d'attente des collectes, stockée dans PostgreSQL (aucun service en plus).
@@ -123,6 +124,7 @@ export function startWorker() {
   // Next.js quitte immédiatement sur SIGTERM, sauf si NEXT_MANUAL_SIG_HANDLE est défini (conteneur « worker »)
   if (process.env.NEXT_MANUAL_SIG_HANDLE) drainOnSignal(w);
   let lastRecovery = 0;
+  let lastReverify = 0;
 
   const tick = async () => {
     try {
@@ -130,6 +132,14 @@ export function startWorker() {
         lastRecovery = Date.now();
         await recoverDead();
         await queueDueRefreshes();
+      }
+      // Revérification de la base commune, la nuit, toutes les 10 minutes, sans faire attendre les collectes
+      if (!w.draining && isReverifyHour() && Date.now() - lastReverify > 10 * 60_000) {
+        lastReverify = Date.now();
+        void reverifyBase().catch((e) => {
+          console.error("[revérification]", (e as Error).message);
+          reportError(e, { where: "worker.reverify" });
+        });
       }
       while (!w.draining && w.running < limits.workerConcurrency) {
         const id = await claimNext();

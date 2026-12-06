@@ -369,3 +369,69 @@ export async function searchEntities(
   );
   return { entities: entities.slice(0, q.max), matched };
 }
+
+export type WikidataStatus = {
+  /** Absente de Wikidata (supprimée) : à signaler. */
+  missing: boolean;
+  label?: string;
+  /** Date de dissolution ou de fermeture (P576), pour une organisation. */
+  dissolved?: string;
+  fields: Partial<Record<"sigle" | "site_web" | "telephone" | "email", string>>;
+};
+
+type Claim = { rank?: string; mainsnak?: { datavalue?: { value?: unknown } } };
+
+/** Valeur de la déclaration retenue (rang « préféré » d'abord, jamais « obsolète »). */
+function claimValue(claims: Record<string, Claim[]> | undefined, prop: string): unknown {
+  const list = (claims?.[prop] ?? []).filter((c) => c.rank !== "deprecated");
+  return (list.find((c) => c.rank === "preferred") ?? list[0])?.mainsnak?.datavalue?.value;
+}
+
+/** État actuel de fiches Wikidata connues par leur identifiant (50 au plus par appel), pour la revérification de nuit. */
+export async function wikidataStatus(ids: string[]): Promise<Map<string, WikidataStatus>> {
+  const valid = [...new Set(ids.map((id) => id.trim().toUpperCase()).filter((id) => /^Q\d+$/.test(id)))].slice(0, 50);
+  const out = new Map<string, WikidataStatus>();
+  if (!valid.length) return out;
+  type Answer = {
+    error?: { code?: string; id?: string };
+    entities?: Record<string, { id?: string; missing?: string; labels?: Record<string, { value: string }>; claims?: Record<string, Claim[]> }>;
+  };
+  let asked = valid;
+  let data: Answer = {};
+  // Un identifiant supprimé fait échouer toute la demande : il est noté absent et la demande repart sans lui
+  for (let attempt = 0; asked.length && attempt < 10; attempt++) {
+    const params = new URLSearchParams({ action: "wbgetentities", ids: asked.join("|"), props: "labels|claims", languages: "fr|en", format: "json" });
+    const res = await fetch(`https://www.wikidata.org/w/api.php?${params}`, { headers: { "User-Agent": openData.userAgent }, signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) throw new Error(`Wikidata a répondu ${res.status}`);
+    data = (await res.json()) as Answer;
+    const bad = data.error?.code === "no-such-entity" ? data.error.id?.toUpperCase() : undefined;
+    if (!bad || !asked.includes(bad)) break;
+    out.set(bad, { missing: true, fields: {} });
+    asked = asked.filter((id) => id !== bad);
+    data = {};
+  }
+  if (data.error) throw new Error(`Wikidata : ${data.error.code ?? "erreur"}`);
+  for (const id of asked) {
+    const x = data.entities?.[id];
+    if (!x) continue;
+    if (x.missing !== undefined) {
+      out.set(id, { missing: true, fields: {} });
+      continue;
+    }
+    const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+    const sigle = claimValue(x.claims, "P1813") as { text?: string } | undefined;
+    const dissolved = claimValue(x.claims, "P576") as { time?: string } | undefined;
+    out.set(id, {
+      missing: false,
+      label: x.labels?.fr?.value ?? x.labels?.en?.value,
+      dissolved: dissolved?.time ? day(dissolved.time) : undefined,
+      fields: {
+        sigle: str(sigle?.text),
+        site_web: str(claimValue(x.claims, "P856")),
+        telephone: str(claimValue(x.claims, "P1329")),
+        email: str(claimValue(x.claims, "P968"))?.replace(/^mailto:/, ""),
+      },
+    });
+  }
+  return out;
+}

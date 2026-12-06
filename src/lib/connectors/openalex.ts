@@ -247,3 +247,16 @@ export async function searchWorks(q: WorkQuery, onLog?: (m: string) => Promise<u
   }
   return { works: works.slice(0, q.max), total };
 }
+
+/** Publications connues par leur identifiant OpenAlex (50 au plus) : celles qui ont été rétractées, pour la revérification de nuit. */
+export async function worksStatus(ids: string[]): Promise<Map<string, { retracted: boolean }>> {
+  const valid = [...new Set(ids.map((id) => id.trim().toUpperCase()).filter((id) => /^W\d+$/.test(id)))].slice(0, 50);
+  const out = new Map<string, { retracted: boolean }>();
+  if (!valid.length) return out;
+  const data = await get<{ results: { id: string; is_retracted?: boolean }[] }>(
+    "works",
+    new URLSearchParams({ filter: `openalex:${valid.join("|")}`, select: "id,is_retracted", "per-page": "50" }),
+  );
+  for (const w of data.results) out.set(shortId(w.id), { retracted: w.is_retracted === true });
+  return out;
+}

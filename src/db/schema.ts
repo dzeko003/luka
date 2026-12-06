@@ -301,10 +301,14 @@ export const entities = pgTable(
     category: text("category"), // catégorie d'un lieu, discipline d'une publication…
     fields: jsonb("fields").$type<Record<string, KbValue>>().notNull().default({}),
     confirmations: integer("confirmations").notNull().default(1), // nombre de collectes ou contributions qui l'ont confirmé
+    // Dernière fois que la fiche a été retrouvée (collecte, contribution, correction, revérification à sa source)
+    verifiedAt: timestamp("verified_at").notNull().defaultNow(),
+    // Dernière revérification de nuit tentée, qu'elle ait abouti ou non
+    checkedAt: timestamp("checked_at"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("kb_type_key_idx").on(t.type, t.key), index("kb_type_city_idx").on(t.type, t.city)],
+  (t) => [uniqueIndex("kb_type_key_idx").on(t.type, t.key), index("kb_type_city_idx").on(t.type, t.city), index("kb_checked_idx").on(t.checkedAt)],
 );
 
 /** Liens entre fiches : une personne est l'auteur d'une publication, membre d'une organisation… */
@@ -364,9 +368,8 @@ export const kbCorrections = pgTable(
     entityId: uuid("entity_id")
       .notNull()
       .references(() => entities.id, { onDelete: "cascade" }),
-    userId: text("user_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
+    // Vide pour un signalement de la revérification de nuit
+    userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
     kind: text("kind").notNull().default("correction"), // correction | retrait
     // Champ → { avant, après } ; « nom » corrige le nom de la fiche
     changes: jsonb("changes").$type<Record<string, { before: string | number | null; after: string }>>().notNull().default({}),

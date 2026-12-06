@@ -15,8 +15,9 @@ export type AdminCorrection = {
   sourceUrl: string | null;
   reviewNote: string | null;
   createdAt: string;
-  userEmail: string;
-  record: { approved: number; total: number };
+  userEmail: string | null;
+  /** Vide pour un signalement de la revérification de nuit. */
+  record: { approved: number; total: number } | null;
   entity: { name: string; city: string | null; type: string; href: string };
   changes: { key: string; label: string; before: string | null; now: string | null; after: string }[];
 };
@@ -61,7 +62,8 @@ function Item({ c }: { c: AdminCorrection }) {
             </span>
             <span className="block truncate text-[12px] text-muted">
               {c.entity.type}
-              {c.entity.city ? ` · ${c.entity.city}` : ""} · {c.userEmail} ({c.record.approved} acceptée(s) sur {c.record.total})
+              {c.entity.city ? ` · ${c.entity.city}` : ""} ·{" "}
+              {c.record ? `${c.userEmail} (${c.record.approved} acceptée(s) sur ${c.record.total})` : "Revérification automatique"}
             </span>
           </span>
           <Badge tone={s.tone}>{s.label}</Badge>
