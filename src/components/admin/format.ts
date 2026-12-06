@@ -43,6 +43,7 @@ export const STATUS: Record<string, { label: string; tone: "neutral" | "info" | 
   running: { label: "En cours", tone: "info" },
   done: { label: "Terminée", tone: "success" },
   failed: { label: "Échec", tone: "danger" },
+  cancelled: { label: "Annulée", tone: "neutral" },
 };
 
 export const COLUMN_TYPES: Record<string, string> = {

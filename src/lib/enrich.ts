@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { ColumnDef } from "@/db/schema";
 import { apify, tavilyKey, tierLimits } from "./config";
@@ -9,6 +9,7 @@ import type { SourceDocument } from "./connectors/types";
 import {
   addLog,
   Budget,
+  CollecteCancelled,
   type CollecteRecord,
   describeColumns,
   enrichFromSocial,
@@ -395,6 +396,8 @@ export async function runEnrichment(c: CollecteRecord) {
         if (r.sourceTitle === "Rien trouvé") r.confidence = 0;
       }
     }
+    // Dernier point d'arrêt avant d'écrire les lignes
+    await setProgress(c.id, 95);
     if (c.refreshing) return await finishRefresh(c, rows, budget?.spent ?? 0);
     await saveRows(c.id, rows);
 
@@ -410,7 +413,7 @@ export async function runEnrichment(c: CollecteRecord) {
     await db
       .update(schema.collectes)
       .set({ status: "done", progress: 100, finishedAt: new Date(), llmCalls: usage.calls, tokensUsed: usage.tokens, costUsd: budget?.spent ?? 0 })
-      .where(eq(schema.collectes.id, c.id));
+      .where(and(eq(schema.collectes.id, c.id), eq(schema.collectes.status, "running")));
     await notify(c.userId, {
       title: `Fichier enrichi : ${c.title}`,
       body: `${filled} ligne(s) sur ${rows.length} complétée(s), à vérifier.`,
@@ -418,6 +421,8 @@ export async function runEnrichment(c: CollecteRecord) {
     });
     await mailCollecteEnd(c, { rows: filled });
   } catch (e) {
+    // Annulé par l'utilisateur : la route d'annulation a déjà mis la collecte à jour
+    if (e instanceof CollecteCancelled) return;
     const message = (e as Error).message || "Erreur inconnue";
     reportError(e, { where: "enrichissement", collecte: c.id, tier: c.tier });
     if (c.refreshing) return await failRefresh(c, message, budget?.spent ?? 0);
@@ -425,7 +430,7 @@ export async function runEnrichment(c: CollecteRecord) {
     await db
       .update(schema.collectes)
       .set({ status: "failed", error: message, finishedAt: new Date(), costUsd: budget?.spent ?? 0 })
-      .where(eq(schema.collectes.id, c.id));
+      .where(and(eq(schema.collectes.id, c.id), eq(schema.collectes.status, "running")));
     await notify(c.userId, { title: `Échec de l'enrichissement : ${c.title}`, body: message, href: `/collectes/${c.id}` });
     await mailCollecteEnd(c, { error: message });
   }

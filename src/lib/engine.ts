@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { ColumnDef, LogEntry } from "@/db/schema";
 import { apify, tavilyKey, tierLimits } from "./config";
@@ -1028,20 +1028,43 @@ export async function mailCollecteEnd(c: CollecteRecord, outcome: { rows?: numbe
   }
 }
 
+/** La collecte a été annulée (ou supprimée) pendant qu'elle tournait : son exécution s'arrête à l'étape suivante. */
+export class CollecteCancelled extends Error {
+  constructor() {
+    super("Collecte annulée");
+  }
+}
+
+/**
+ * Journal et avancement ne s'écrivent que sur une collecte encore « en cours ». Sinon, l'utilisateur l'a annulée
+ * ou supprimée : l'exécution s'arrête là (voir CollecteCancelled).
+ */
+async function stillRunning(rows: unknown[]) {
+  if (!rows.length) throw new CollecteCancelled();
+}
+
 export async function addLog(id: string, message: string, level: LogEntry["level"] = "info") {
   const entry: LogEntry = { at: new Date().toISOString(), message, level };
-  await db
-    .update(schema.collectes)
-    .set({ log: sql`${schema.collectes.log} || ${JSON.stringify([entry])}::jsonb`, heartbeatAt: new Date() })
-    .where(eq(schema.collectes.id, id));
+  const c = schema.collectes;
+  await stillRunning(
+    await db
+      .update(c)
+      .set({ log: sql`${c.log} || ${JSON.stringify([entry])}::jsonb`, heartbeatAt: new Date() })
+      .where(and(eq(c.id, id), eq(c.status, "running")))
+      .returning({ id: c.id }),
+  );
 }
 
 /** Avancement affiché à l'utilisateur (0 → 100). */
 export async function setProgress(id: string, pct: number) {
-  await db
-    .update(schema.collectes)
-    .set({ progress: Math.max(0, Math.min(100, Math.round(pct))), heartbeatAt: new Date() })
-    .where(eq(schema.collectes.id, id));
+  const c = schema.collectes;
+  await stillRunning(
+    await db
+      .update(c)
+      .set({ progress: Math.max(0, Math.min(100, Math.round(pct))), heartbeatAt: new Date() })
+      .where(and(eq(c.id, id), eq(c.status, "running")))
+      .returning({ id: c.id }),
+  );
 }
 
 /** Enregistre les lignes par paquets (une requête unique dépasserait la limite de PostgreSQL). */
@@ -1073,6 +1096,7 @@ async function llmTotals(collecteId: string) {
 
 /** Fin d'une mise à jour automatique : les lignes sont comparées aux existantes au lieu d'être remplacées. */
 export async function finishRefresh(c: CollecteRecord, rows: ExtractedRow[], spent: number) {
+  await setProgress(c.id, 96); // s'arrête ici si la mise à jour a été annulée
   const changes = await mergeRefresh(c, rows);
   const { summary } = await refreshDone(c, changes);
   await addLog(c.id, `Mise à jour terminée : ${summary}.`);
@@ -1212,6 +1236,8 @@ export async function runCollecte(collecteId: string) {
 
     // 4. Premium : pages Facebook et comptes Instagram publics des établissements
     if (budget && plan && budget.left >= 0.05) await enrichFromSocial(c, plan, finalRows, budget);
+    // Dernier point d'arrêt avant d'écrire les lignes
+    await setProgress(c.id, 95);
     if (c.refreshing) return await finishRefresh(c, finalRows, budget?.spent ?? 0);
     await saveRows(c.id, finalRows);
 
@@ -1234,7 +1260,7 @@ export async function runCollecte(collecteId: string) {
         tokensUsed: usage.tokens,
         costUsd: budget?.spent ?? 0,
       })
-      .where(eq(schema.collectes.id, c.id));
+      .where(and(eq(schema.collectes.id, c.id), eq(schema.collectes.status, "running")));
     await notify(c.userId, {
       title: `Collecte terminée : ${c.title}`,
       body: `${finalRows.length} ligne(s) trouvée(s), à vérifier.`,
@@ -1242,6 +1268,8 @@ export async function runCollecte(collecteId: string) {
     });
     await mailCollecteEnd(c, { rows: finalRows.length });
   } catch (e) {
+    // Annulée par l'utilisateur : rien à signaler, la route d'annulation a déjà mis la collecte à jour
+    if (e instanceof CollecteCancelled) return;
     const message = (e as Error).message || "Erreur inconnue";
     reportError(e, { where: c.refreshing ? "collecte.refresh" : "collecte", collecte: c.id, tier: c.tier });
     if (c.refreshing) return await failRefresh(c, message, budget?.spent ?? 0);
@@ -1249,7 +1277,7 @@ export async function runCollecte(collecteId: string) {
     await db
       .update(schema.collectes)
       .set({ status: "failed", error: message, finishedAt: new Date(), costUsd: budget?.spent ?? 0 })
-      .where(eq(schema.collectes.id, c.id));
+      .where(and(eq(schema.collectes.id, c.id), eq(schema.collectes.status, "running")));
     await notify(c.userId, {
       title: `Échec de la collecte : ${c.title}`,
       body: message,

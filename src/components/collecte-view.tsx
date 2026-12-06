@@ -232,6 +232,8 @@ export function CollecteView({ id }: { id: string }) {
   const [editing, setEditing] = useState<{ rowId: string; col: string; value: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [confirmBulk, setConfirmBulk] = useState<Row["status"] | null>(null);
   const [filter, setFilter] = useState<Filter>("");
   const [refreshOptions, setRefreshOptions] = useState<string[]>([]);
@@ -356,6 +358,16 @@ export function CollecteView({ id }: { id: string }) {
     return null;
   }
 
+  /** Arrête la collecte : elle passe aussitôt à « annulée » (une mise à jour annulée garde les lignes existantes). */
+  async function cancel() {
+    setCancelling(true);
+    const res = await fetch(`/api/collectes/${id}/annuler`, { method: "POST" });
+    setCancelling(false);
+    setConfirmCancel(false);
+    if (!res.ok) setError(((await res.json().catch(() => ({}))).error as string) ?? "Annulation impossible");
+    await loadMeta();
+  }
+
   async function remove() {
     if (!collecte) return;
     const res = await fetch(`/api/collectes/${id}`, { method: "DELETE" });
@@ -428,6 +440,9 @@ export function CollecteView({ id }: { id: string }) {
                 : "Elle démarre dans quelques secondes. Tu peux fermer cette page : tu seras notifié à la fin."}
             </p>
           </div>
+          <div className="ml-auto">
+            <CancelButton refreshing={collecte.refreshing} confirm={confirmCancel} busy={cancelling} onAsk={() => setConfirmCancel(true)} onBack={() => setConfirmCancel(false)} onConfirm={cancel} />
+          </div>
         </div>
       )}
 
@@ -453,7 +468,28 @@ export function CollecteView({ id }: { id: string }) {
           >
             <div className="h-full rounded-full bg-info transition-[width] duration-500" style={{ width: `${Math.max(collecte.progress, 3)}%` }} />
           </div>
-          <p className="mt-2 text-xs text-muted">Tu peux fermer cette page : tu seras notifié à la fin.</p>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-muted">Tu peux fermer cette page : tu seras notifié à la fin.</p>
+            <CancelButton refreshing={collecte.refreshing} confirm={confirmCancel} busy={cancelling} onAsk={() => setConfirmCancel(true)} onBack={() => setConfirmCancel(false)} onConfirm={cancel} />
+          </div>
+        </div>
+      )}
+
+      {collecte.status === "cancelled" && (
+        <div className="card p-4 text-[13px]">
+          <p className="font-medium">Collecte annulée</p>
+          <p className="mt-1 text-muted">
+            Aucune ligne n&apos;a été enregistrée. Tu peux la supprimer
+            {collecte.kind !== "enrichissement" && (
+              <>
+                , ou{" "}
+                <Link href={`/collectes/nouvelle?demande=${encodeURIComponent(collecte.request)}`} className="font-medium text-accent hover:underline">
+                  relancer la même demande
+                </Link>
+              </>
+            )}
+            .
+          </p>
         </div>
       )}
 
@@ -745,22 +781,43 @@ export function CollecteView({ id }: { id: string }) {
         </ol>
       </details>
 
-      {collecte.status !== "running" && !collecte.refreshing && (
+      {!active && !collecte.refreshing && (
         <div className="flex justify-end">
           {confirmDelete ? (
             <span className="flex flex-wrap items-center gap-2 text-[13px]">
-              {collecte.status === "pending" ? "Annuler et supprimer cette collecte ?" : "Supprimer définitivement cette collecte ?"}
+              Supprimer définitivement cette collecte ?
               <button className="btn-ghost" onClick={() => setConfirmDelete(false)}>Annuler</button>
               <button className="btn bg-danger text-white hover:opacity-90" onClick={remove}>Oui, supprimer</button>
             </span>
           ) : (
             <button className="btn-danger" onClick={() => setConfirmDelete(true)}>
-              <Trash2 className="size-4" /> {collecte.status === "pending" ? "Annuler la collecte" : "Supprimer la collecte"}
+              <Trash2 className="size-4" /> Supprimer la collecte
             </button>
           )}
         </div>
       )}
     </div>
+  );
+}
+
+/** Arrêt d'une collecte en file ou en cours, avec une confirmation en deux temps. */
+function CancelButton(p: { refreshing: boolean; confirm: boolean; busy: boolean; onAsk: () => void; onBack: () => void; onConfirm: () => void }) {
+  if (!p.confirm)
+    return (
+      <button type="button" className="btn-ghost text-[13px]" onClick={p.onAsk}>
+        <X className="size-4" /> {p.refreshing ? "Annuler la mise à jour" : "Annuler la collecte"}
+      </button>
+    );
+  return (
+    <span className="flex flex-wrap items-center gap-2 text-[13px]">
+      {p.refreshing ? "Arrêter la mise à jour ? Tes lignes restent inchangées." : "Arrêter la collecte ? Rien ne sera enregistré."}
+      <button type="button" className="btn-ghost" onClick={p.onBack} disabled={p.busy}>
+        Continuer
+      </button>
+      <button type="button" className="btn bg-danger text-white hover:opacity-90" onClick={p.onConfirm} disabled={p.busy}>
+        {p.busy ? "Arrêt…" : "Oui, arrêter"}
+      </button>
+    </span>
   );
 }
 
