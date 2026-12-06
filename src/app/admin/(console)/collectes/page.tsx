@@ -12,7 +12,7 @@ export default async function Page() {
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <PageTitle title="Collectes" count={collectes.length}>
-        Les 150 plus récentes, tous utilisateurs confondus. Clique sur une collecte pour voir la demande et les colonnes.
+        Les 150 plus récentes, tous utilisateurs confondus. Clique sur une collecte pour voir la demande, les colonnes et ses résultats.
       </PageTitle>
       <CollecteList collectes={collectes} />
     </div>
