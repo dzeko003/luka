@@ -79,3 +79,18 @@ qui respecte l'interface `Connector` de `src/lib/connectors/types.ts`.
 
 > Les collectes tournent en arrière-plan grâce à `after()` de Next.js (5 minutes maximum).
 > Pour des collectes plus longues, il faudra une vraie file de tâches (Inngest, Trigger.dev…).
+
+## Contribuer
+
+Les contributions sont les bienvenues : lis [CONTRIBUTING.md](CONTRIBUTING.md) pour installer Luka, proposer un
+changement et connaître les règles du projet. Pour corriger ou ajouter des données, pas besoin de GitHub : passe par
+la page **Contribuer** de l'application.
+
+## Licence
+
+Luka est un logiciel libre, publié sous licence [GNU Affero General Public License v3](LICENSE) (AGPL-3.0).
+Tu peux l'utiliser, l'étudier, le modifier et le redistribuer. Si tu proposes une version modifiée de Luka à d'autres
+personnes, y compris en ligne, tu dois publier son code source sous la même licence.
+
+Les données de la base commune gardent la licence de leur source (par exemple ODbL pour OpenStreetMap), indiquée sur
+chaque fiche.
