@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
 import { cache } from "react";
 import { Contact } from "@/components/legal-page";
-import { ficheHref, type FicheField, getFiche, idOfSlug, isUrl, OSM_ATTRIBUTION, safeDecode, siteUrl, typeLabel } from "@/lib/fiches";
+import { ficheHref, type FicheField, getFiche, idOfSlug, isOldFiche, isUrl, OSM_ATTRIBUTION, safeDecode, siteUrl, sourceName, typeLabel } from "@/lib/fiches";
 import type { EntityType } from "@/lib/kb-fields";
 
 // Une seule lecture de la base par affichage, partagée par les métadonnées et la page
@@ -14,6 +14,8 @@ const load = cache(async (slug: string) => {
 });
 
 const dateFr = (d: Date | string) => new Date(d).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+const monthFr = (d: Date | string) => new Date(d).toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+const dayShort = (d: Date | string) => new Date(d).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
 const valueOf = (fields: FicheField[], key: string) => fields.find((f) => f.key === key)?.value;
 
 function summary(f: NonNullable<Awaited<ReturnType<typeof getFiche>>>) {
@@ -108,6 +110,14 @@ export default async function Page({ params }: PageProps<"/fiches/[slug]">) {
             {shown.length > 0 && (
               <section>
                 <h2 className="text-[13px] font-semibold tracking-wide text-(--grey) uppercase">Informations</h2>
+                {isOldFiche(x.verifiedAt) && (
+                  <p className="mt-3 rounded-xl bg-[#fff7e6] px-4 py-3 text-[14px] leading-relaxed text-[#8a5a00]">
+                    Information ancienne : cette fiche n&apos;a pas été vérifiée depuis {monthFr(x.verifiedAt)}, elle a pu changer.{" "}
+                    <Link href={`${canonical}/corriger`} rel="nofollow" className="font-medium underline underline-offset-2">
+                      Tu peux la corriger.
+                    </Link>
+                  </p>
+                )}
                 <dl className="mt-3 divide-y divide-(--line) border-y border-(--line)">
                   {shown.map((fl) => (
                     <div key={fl.key} className="grid gap-1 py-3 sm:grid-cols-[200px_minmax(0,1fr)] sm:gap-6">
@@ -120,6 +130,11 @@ export default async function Page({ params }: PageProps<"/fiches/[slug]">) {
                           </a>
                         ) : (
                           String(fl.value)
+                        )}
+                        {fl.at && (
+                          <span className="mt-0.5 block text-[12.5px] text-(--grey)">
+                            vu le {dayShort(fl.at)} · {sourceName(fl.src)}
+                          </span>
                         )}
                       </dd>
                     </div>
@@ -183,8 +198,9 @@ export default async function Page({ params }: PageProps<"/fiches/[slug]">) {
                 </p>
               )}
               <p className="mt-3 text-(--grey)">
-                Confirmée {x.confirmations} fois · mise à jour le {dateFr(x.updatedAt)}
+                Confirmée {x.confirmations} fois · vérifiée en {monthFr(x.verifiedAt)}
               </p>
+              <p className="mt-1 text-[12.5px] text-(--grey)">Modifiée le {dateFr(x.updatedAt)}</p>
             </div>
             <div className="rounded-xl border border-(--line) bg-white p-4 leading-relaxed text-(--grey)">
               <p>Une information est fausse ou manque ? Cette fiche te concerne et tu souhaites la retirer ?</p>
