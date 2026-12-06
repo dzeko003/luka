@@ -177,6 +177,23 @@ export const rows = pgTable(
   (t) => [index("rows_collecte_idx").on(t.collecteId, t.position)],
 );
 
+/**
+ * Chaque collecte (ou fichier à compléter) lancée, gardée même si la collecte est supprimée ensuite :
+ * c'est elle que compte la limite par jour, pour qu'une suppression ne rende pas une collecte.
+ */
+export const collecteStarts = pgTable(
+  "collecte_starts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull().default("collecte"), // collecte | enrichissement
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("collecte_starts_user_idx").on(t.userId, t.createdAt)],
+);
+
 /* Journal de chaque appel IA : suivi des coûts et plafond global */
 export const llmUsage = pgTable(
   "llm_usage",

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db, schema } from "@/db";
 import { apiUser, jsonError } from "@/lib/api";
 import { limits, tierLimits } from "@/lib/config";
-import { checkCollecteQuota } from "@/lib/quotas";
+import { checkCollecteQuota, recordCollecteStart } from "@/lib/quotas";
 import { columnSchema } from "@/lib/suggest";
 
 const bodySchema = z.object({
@@ -40,6 +40,7 @@ export async function POST(req: Request) {
     .insert(schema.collectes)
     .values({ userId: user.id, title, request, columns, maxRows, tier, shareData })
     .returning({ id: schema.collectes.id });
+  await recordCollecteStart(user.id, "collecte");
 
   // La collecte attend dans la file : le travailleur (src/lib/worker.ts) la prend en charge
 
