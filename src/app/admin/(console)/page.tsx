@@ -71,7 +71,7 @@ function ActivityChart({ series }: { series: { day: string; visits: number; logi
 export default async function Page() {
   await requireConsoleAdmin();
   await loadSettings();
-  const [o, recent, [kb], [contrib]] = await Promise.all([
+  const [o, recent, [kb], [contrib], [fixes]] = await Promise.all([
     getOverview(),
     listCollectes({ limit: 8 }),
     db
@@ -82,6 +82,7 @@ export default async function Page() {
       })
       .from(schema.entities),
     db.select({ pending: count() }).from(schema.contributions).where(eq(schema.contributions.status, "pending")),
+    db.select({ pending: count() }).from(schema.kbCorrections).where(eq(schema.kbCorrections.status, "pending")),
   ]);
   const totalCountry = o.countries.reduce((n, c) => n + c.n, 0);
 
@@ -102,6 +103,9 @@ export default async function Page() {
         </Link>
         <Link href="/admin/contributions" className="rounded-lg focus-visible:outline-2">
           <Stat label="Contributions à vérifier" value={int(contrib.pending)} hint="fichiers envoyés par les utilisateurs" />
+        </Link>
+        <Link href="/admin/corrections" className="rounded-lg focus-visible:outline-2">
+          <Stat label="Corrections à vérifier" value={int(fixes.pending)} hint="propositions sur les fiches publiques" />
         </Link>
       </div>
 

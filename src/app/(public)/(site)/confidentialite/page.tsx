@@ -53,6 +53,10 @@ export default function Page() {
                 Luka, avec leur titre, leur origine indiquée et la décision de l&apos;équipe.
               </li>
               <li>
+                <strong>Corrections</strong> : les corrections et demandes de retrait que tu proposes sur les fiches publiques, avec ton
+                explication, le lien que tu indiques et la décision de l&apos;équipe. Ton nom n&apos;apparaît pas sur la fiche corrigée.
+              </li>
+              <li>
                 <strong>Notifications</strong> : les messages que Luka t&apos;envoie dans l&apos;application (collecte terminée, etc.).
               </li>
             </ul>

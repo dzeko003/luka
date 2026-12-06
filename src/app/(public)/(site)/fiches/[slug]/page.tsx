@@ -178,8 +178,17 @@ export default async function Page({ params }: PageProps<"/fiches/[slug]">) {
               </p>
             </div>
             <div className="rounded-xl border border-(--line) bg-white p-4 leading-relaxed text-(--grey)">
-              Une information est fausse, ou tu souhaites retirer cette fiche ? Écris-nous à <Contact /> en indiquant l&apos;adresse de cette
-              page.
+              <p>Une information est fausse ou manque ? Cette fiche te concerne et tu souhaites la retirer ?</p>
+              <Link
+                href={`${canonical}/corriger`}
+                rel="nofollow"
+                className="mt-3 inline-flex h-10 items-center rounded-xl bg-(--ink) px-4 text-[14px] font-medium text-white hover:bg-(--purple)"
+              >
+                Proposer une correction
+              </Link>
+              <p className="mt-3 text-[13px]">
+                Sans compte, écris-nous à <Contact /> en indiquant l&apos;adresse de cette page.
+              </p>
             </div>
           </aside>
         </div>

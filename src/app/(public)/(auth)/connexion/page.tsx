@@ -11,7 +11,9 @@ export default async function Page({ searchParams }: PageProps<"/connexion">) {
   const demande = typeof sp.demande === "string" ? sp.demande.trim().slice(0, 2000) : "";
   const email = typeof sp.email === "string" ? sp.email.slice(0, 200) : undefined;
   // Une demande tapée sur l'accueil est reprise dans le formulaire de collecte après l'inscription
-  const next = demande ? `/collectes/nouvelle?demande=${encodeURIComponent(demande)}` : "/tableau-de-bord";
+  // Retour à la page d'où l'on vient (correction d'une fiche publique)
+  const suite = typeof sp.suite === "string" && /^\/fiches\/[a-z0-9-]+\/corriger$/.test(sp.suite) ? sp.suite : null;
+  const next = demande ? `/collectes/nouvelle?demande=${encodeURIComponent(demande)}` : (suite ?? "/tableau-de-bord");
   if (await getSession()) redirect(next);
   return (
     <AuthShell

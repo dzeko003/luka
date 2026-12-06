@@ -336,6 +336,49 @@ export const contributions = pgTable(
   (t) => [index("contributions_status_idx").on(t.status, t.createdAt), index("contributions_user_idx").on(t.userId)],
 );
 
+/**
+ * Correction proposée sur une fiche publique par un utilisateur connecté : de nouvelles valeurs pour certains champs
+ * (une valeur vide efface le champ), ou une demande de retrait. Rien ne change sur la fiche avant l'accord de l'équipe.
+ */
+export const kbCorrections = pgTable(
+  "kb_corrections",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => entities.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull().default("correction"), // correction | retrait
+    // Champ → { avant, après } ; « nom » corrige le nom de la fiche
+    changes: jsonb("changes").$type<Record<string, { before: string | number | null; after: string }>>().notNull().default({}),
+    note: text("note"), // explication ou motif du retrait
+    sourceUrl: text("source_url"), // page qui confirme la correction
+    status: text("status").notNull().default("pending"), // pending | approved | rejected
+    reviewNote: text("review_note"),
+    reviewedBy: text("reviewed_by").references(() => user.id, { onDelete: "set null" }),
+    reviewedAt: timestamp("reviewed_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("kb_corrections_status_idx").on(t.status, t.createdAt), index("kb_corrections_user_idx").on(t.userId, t.createdAt)],
+);
+
+/** Fiches retirées de la base : leur clé est gardée pour qu'une collecte ou une source ne les recrée pas. */
+export const kbRemoved = pgTable(
+  "kb_removed",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    type: text("type").$type<EntityType>().notNull(),
+    key: text("key").notNull(),
+    name: text("name").notNull(),
+    reason: text("reason"),
+    removedBy: text("removed_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("kb_removed_type_key_idx").on(t.type, t.key)],
+);
+
 /* Réglages modifiables depuis la console d'administration (limites des formules, plafonds de dépense).
    Une clé absente reprend la valeur par défaut, lue dans l'environnement. */
 export const settings = pgTable("settings", {
