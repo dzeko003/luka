@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ficheHref, PAGE_SIZE, searchFiches, typeLabel } from "@/lib/fiches";
+import { ficheHref, OSM_ATTRIBUTION, PAGE_SIZE, searchFiches, typeLabel } from "@/lib/fiches";
 import { ENTITY_LABELS, ENTITY_TYPES, type EntityType, isEntityType } from "@/lib/kb-fields";
 
 export const metadata: Metadata = {
@@ -134,6 +134,21 @@ export default async function Page({ searchParams }: PageProps<"/explorer">) {
             Crée un compte gratuit
           </Link>{" "}
           pour lancer une collecte : ce que tu valides enrichit la base pour tout le monde.
+        </p>
+        <p className="mt-6 max-w-[680px] border-t border-(--line) pt-4 text-[13px] leading-relaxed text-(--grey)">
+          Sources ouvertes :{" "}
+          <a href={OSM_ATTRIBUTION.href} target="_blank" rel="noopener" className="text-(--violet) hover:underline">
+            {OSM_ATTRIBUTION.text}
+          </a>{" "}
+          (licence ODbL),{" "}
+          <a href="https://www.wikidata.org" target="_blank" rel="noopener" className="text-(--violet) hover:underline">
+            Wikidata
+          </a>{" "}
+          (CC0) et{" "}
+          <a href="https://openalex.org" target="_blank" rel="noopener" className="text-(--violet) hover:underline">
+            OpenAlex
+          </a>{" "}
+          (CC0). Chaque fiche indique ses propres sources.
         </p>
       </div>
     </div>

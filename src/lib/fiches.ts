@@ -63,6 +63,9 @@ const SOURCE_NAMES: Record<string, string> = {
 };
 export const sourceName = (src: string) => SOURCE_NAMES[src] ?? src;
 
+/** Mention exigée par la licence d'OpenStreetMap (ODbL) sur toute page qui montre ses données. */
+export const OSM_ATTRIBUTION = { text: "© les contributeurs d'OpenStreetMap", href: "https://www.openstreetmap.org/copyright" };
+
 export type FicheField = { key: string; label: string; value: string | number; src: string; url: string | null; confirmations: number; at: string };
 export type FicheLink = { title: string; items: { id: string; name: string; type: EntityType; city: string | null; category: string | null }[] };
 
@@ -98,7 +101,7 @@ export async function getFiche(id: string) {
   for (const r of incoming) push(LINK_TITLES[r.relation as Relation]?.in ?? r.relation, r.other);
 
   const sources = [...new Map(fields.map((f) => [`${f.src}|${f.url ?? ""}`, { name: sourceName(f.src), url: f.url }])).values()];
-  return { entity: x, fields, links: [...groups.values()], sources };
+  return { entity: x, fields, links: [...groups.values()], sources, fromOsm: fields.some((f) => f.src === "osm") };
 }
 
 export const PAGE_SIZE = 30;
