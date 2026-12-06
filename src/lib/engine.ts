@@ -15,7 +15,8 @@ import type { SourceDocument } from "./connectors/types";
 import { chatJson } from "./llm";
 import { collecteMail, sendMail } from "./mailer";
 import { notify } from "./notifications";
-import { cityOfZone, entityToPlace, findInCity, ingestWikidata, ingestWorks } from "./kb";
+import { CATEGORIES, CATEGORY_CODES, categoriesIn, categoryFilters, categoryOfOsm, type CategoryCode, isCategory } from "./categories";
+import { cityOfZone, entityToPlace, findEntities, findInCity, findPublications, ingestWikidata, ingestWorks, type KnownWork } from "./kb";
 import { mergeRefresh, refreshDone, refreshReset } from "./refresh";
 import { reportError } from "./monitoring";
 import { loadSettings } from "./settings";
@@ -74,6 +75,8 @@ export type PlacesPlan = {
   /** Recherches à taper dans Google Maps (« restaurant », « hôtel »…) */
   searches: string[];
   mapping: Record<string, PlaceField>;
+  /** Catégories de la liste fermée : la même pour toutes les formulations d'une demande. */
+  categories: CategoryCode[];
   /** Institutions ou sites connus par leur nom (banques, universités, clubs, patrimoine) : Wikidata est aussi consulté. */
   known: boolean;
 };
@@ -86,6 +89,7 @@ async function planPlaces(c: CollecteRecord): Promise<PlacesPlan | null> {
     zones?: unknown[];
     filtres?: { cle?: string; valeurs?: unknown[] }[];
     recherches?: unknown[];
+    categories?: unknown[];
     colonnes?: Record<string, unknown>;
   }>(
     [
@@ -94,7 +98,7 @@ async function planPlaces(c: CollecteRecord): Promise<PlacesPlan | null> {
         content:
           "Tu prépares une recherche de lieux sur des cartes (OpenStreetMap et Google Maps). Réponds uniquement en JSON :\n" +
           '{"lieux": true|false, "connus": true|false, "zones": ["Ville, Pays"], "filtres": [{"cle": "amenity", "valeurs": ["restaurant"]}], ' +
-          '"recherches": ["restaurant"], "colonnes": {"<nom_colonne>": "<champ>"}}\n' +
+          '"recherches": ["restaurant"], "categories": ["restaurant"], "colonnes": {"<nom_colonne>": "<champ>"}}\n' +
           "- lieux = true seulement si la demande porte sur des lieux physiques qu'on trouve sur une carte " +
           "(établissements, commerces, services, équipements, bâtiments publics…).\n" +
           "- connus = true si la demande vise des institutions ou des sites qu'une encyclopédie connaît par leur nom " +
@@ -105,6 +109,8 @@ async function planPlaces(c: CollecteRecord): Promise<PlacesPlan | null> {
           "healthcare, craft…), en minuscules, avec toutes les valeurs utiles (ex. bar, pub, nightclub pour les bars).\n" +
           "- recherches : les termes courts qu'une personne taperait dans Google Maps, un par type de lieu, " +
           "dans la langue du pays (ex. « restaurant », « hôtel », « boîte de nuit »), sans le nom de la ville.\n" +
+          `- categories : les types de lieux demandés, choisis uniquement dans cette liste : ${CATEGORY_CODES.join(", ")}. ` +
+          "Ex. « officines » ou « où acheter des médicaments » → pharmacie ; « maquis » → restaurant. Vide si aucun ne convient.\n" +
           `- colonnes : pour chaque colonne qu'une fiche de lieu peut remplir, le champ parmi : ${PLACE_FIELDS.join(", ")}. ` +
           "« note » et « nombre_avis » sont ceux de Google ; « *_abonnes » sont les abonnés des réseaux sociaux ; " +
           "« arrondissement » est la division administrative de la ville ; « autre_contact » un second numéro ou un email ; " +
@@ -126,6 +132,21 @@ async function planPlaces(c: CollecteRecord): Promise<PlacesPlan | null> {
     }))
     .filter((f) => f.key && f.values.length);
   const searches = (data.recherches ?? []).filter((q): q is string => typeof q === "string" && q.trim().length > 1).map((q) => q.trim());
+  // Catégories choisies dans le plan, complétées par celles que désignent ses filtres et ses recherches : une
+  // formulation différente de la même demande retombe sur les mêmes catégories
+  const categories = [
+    ...new Set([
+      ...(data.categories ?? []).filter(isCategory),
+      ...filters.flatMap((f) => f.values.map((v) => categoryOfOsm(f.key, v))).filter((x): x is CategoryCode => x !== null),
+      ...searches.flatMap(categoriesIn),
+    ]),
+  ].slice(0, 6);
+  // Les étiquettes OpenStreetMap de ces catégories s'ajoutent à celles du plan (bar → bar, pub, biergarten)
+  for (const extra of categoryFilters(categories)) {
+    const same = filters.find((f) => f.key === extra.key);
+    if (same) same.values = [...new Set([...same.values, ...extra.values])];
+    else filters.push(extra);
+  }
   const mapping: Record<string, PlaceField> = {};
   for (const col of c.columns) {
     // Champ choisi à la création de la collecte (suggestion ou modèle) : prioritaire sur l'avis de l'IA
@@ -139,7 +160,7 @@ async function planPlaces(c: CollecteRecord): Promise<PlacesPlan | null> {
   }
   // La première colonne identifie la ligne : sans elle, les fiches seraient inutilisables
   if (!mapping[c.columns[0].name]) mapping[c.columns[0].name] = "nom";
-  return zones.length && (filters.length || searches.length) ? { zones, filters, searches, mapping, known: data.connus === true } : null;
+  return zones.length && (filters.length || searches.length) ? { zones, filters, searches, mapping, categories, known: data.connus === true } : null;
 }
 
 export function placeToRow(c: CollecteRecord, plan: PlacesPlan, p: Place, sourceTitle: string, confidence: number): ExtractedRow {
@@ -162,8 +183,9 @@ export function placeToRow(c: CollecteRecord, plan: PlacesPlan, p: Place, source
 /** Base Luka : établissements déjà vérifiés par d'autres utilisateurs, utilisés avant toute autre source. */
 async function fromKnowledgeBase(c: CollecteRecord, plan: PlacesPlan, found: RowSet) {
   try {
-    const terms = [...plan.searches, ...plan.filters.flatMap((f) => f.values)];
-    const known = (await Promise.all(plan.zones.slice(0, 5).map((z) => findInCity(cityOfZone(z) ?? "", terms, c.maxRows)))).flat();
+    const what = { categories: plan.categories, terms: [...plan.searches, ...plan.filters.flatMap((f) => f.values)] };
+    const known = (await Promise.all(plan.zones.slice(0, 5).map((z) => findInCity(cityOfZone(z) ?? "", what, c.maxRows)))).flat();
+    if (plan.categories.length) await addLog(c.id, `Catégories : ${plan.categories.map((k) => CATEGORIES[k].label).join(", ")}.`);
     if (!known.length) return;
     found.add(
       known.slice(0, c.maxRows).map((e) => {
@@ -423,6 +445,30 @@ function workToRow(c: CollecteRecord, plan: ScholarPlan, w: Work): ExtractedRow 
   return { data, sourceUrl: w.url, sourceTitle: OPENALEX_ATTRIBUTION, confidence: 0.9 };
 }
 
+/** Une publication de la base, au format d'OpenAlex. */
+function knownWorkToRow(c: CollecteRecord, plan: ScholarPlan, k: KnownWork): ExtractedRow {
+  const fields: Work["fields"] = { titre: k.entity.name, auteurs: k.authors.join(", "), institutions: k.institutions.join(", "), pays: k.countries.join(", ") };
+  for (const [f, val] of Object.entries(k.entity.fields)) if ((SCHOLAR_FIELDS as readonly string[]).includes(f)) fields[f as ScholarField] = val.v;
+  const url = Object.values(k.entity.fields).find((v) => v.url)?.url ?? (fields.lien ? String(fields.lien) : "");
+  return { ...workToRow(c, plan, { openalex: "", fields, url, authors: [] }), sourceTitle: `Base Luka (confirmé ${k.entity.confirmations} fois)` };
+}
+
+/** Publications déjà dans la base commune, avant OpenAlex. Le tri par citations reste à OpenAlex, seul à les compter. */
+async function worksFromKnowledgeBase(c: CollecteRecord, plan: ScholarPlan, keywords: string[], found: RowSet) {
+  if (plan.sort === "cite") return;
+  try {
+    const known = await findPublications(
+      { keywords, disciplines: plan.disciplines, countries: plan.countries, from: plan.from, to: plan.to },
+      c.maxRows - found.size,
+    );
+    if (!known.length) return;
+    found.add(known.map((k) => knownWorkToRow(c, plan, k)));
+    await addLog(c.id, `Base Luka : ${known.length} publication(s) déjà connue(s).`);
+  } catch (e) {
+    await addLog(c.id, `Base Luka ignorée : ${(e as Error).message}`, "warn");
+  }
+}
+
 /** Publications trouvées sur OpenAlex ; elles alimentent aussi la base commune (publications, auteurs, institutions). */
 async function collectWorks(c: CollecteRecord, plan: ScholarPlan, found: RowSet) {
   let disciplines: { name: string; subfields: string[] }[] = [];
@@ -433,6 +479,8 @@ async function collectWorks(c: CollecteRecord, plan: ScholarPlan, found: RowSet)
   }
   // Discipline introuvable dans la classification : elle est cherchée comme un mot-clé
   const keywords = disciplines.length < plan.disciplines.length && !plan.keywords.length ? plan.disciplines : plan.keywords;
+  await worksFromKnowledgeBase(c, plan, plan.keywords, found);
+  if (found.size >= c.maxRows) return;
   const what = [
     disciplines.length ? `discipline : ${disciplines.map((d) => d.name).join(", ")}` : null,
     keywords.length ? `« ${keywords.join(" », « ")} »` : null,
@@ -578,6 +626,8 @@ async function collectStats(c: CollecteRecord, found: RowSet): Promise<boolean> 
 
 type EntitiesPlan = {
   kind: EntityKind;
+  /** Les mêmes catégories, postes ou métiers en français, pour chercher dans la base commune. */
+  terms: string[];
   classes: string[];
   positions: string[];
   occupations: string[];
@@ -596,6 +646,7 @@ async function planEntities(c: CollecteRecord): Promise<EntitiesPlan | null> {
     metiers?: unknown[];
     genres?: unknown[];
     pays?: unknown[];
+    termes?: unknown[];
     colonnes?: Record<string, unknown>;
   }>(
     [
@@ -604,7 +655,7 @@ async function planEntities(c: CollecteRecord): Promise<EntitiesPlan | null> {
         content:
           "Tu prépares une recherche dans Wikidata, l'encyclopédie libre de données. Réponds uniquement en JSON :\n" +
           '{"encyclopedie": true|false, "type": "organisation"|"personne"|"lieu"|"autre", "categories": ["bank"], "postes": [], ' +
-          '"metiers": [], "genres": [], "pays": ["CG"], "colonnes": {"<nom_colonne>": "<champ>"}}\n' +
+          '"metiers": [], "genres": [], "pays": ["CG"], "termes": ["banque"], "colonnes": {"<nom_colonne>": "<champ>"}}\n' +
           "- encyclopedie = true si la demande liste des choses qu'une encyclopédie connaît : entreprises et institutions " +
           "importantes, banques, opérateurs, universités et écoles, clubs, partis, ONG connues, médias, personnalités " +
           "(dirigeants, élus, artistes, sportifs), sites, parcs, monuments, patrimoine. false pour les petits commerces, " +
@@ -620,6 +671,8 @@ async function planEntities(c: CollecteRecord): Promise<EntitiesPlan | null> {
           "- genres : genre artistique éventuel, en anglais (« Congolese rumba », « soukous »).\n" +
           "- pays : codes ISO à deux lettres (République du Congo = CG, République démocratique du Congo = CD). " +
           "« Congo » seul ou Brazzaville = CG.\n" +
+          "- termes : les mêmes catégories, postes ou métiers en français, au singulier et sans le pays " +
+          "(« banque », « université », « président de la République », « chanteur »).\n" +
           `- colonnes : pour chaque colonne qu'une fiche peut remplir, le champ parmi : ${WIKIDATA_FIELDS.join(", ")}. ` +
           "« categorie » est le genre de chose (banque, club…), « siege » le siège social, « mandats » les périodes d'un poste, " +
           "« organisation_mere » le groupe ou la maison mère. N'inclus pas les colonnes qu'aucun champ ne couvre.",
@@ -641,6 +694,7 @@ async function planEntities(c: CollecteRecord): Promise<EntitiesPlan | null> {
   const kind: EntityKind = data.type === "organisation" || data.type === "personne" || data.type === "lieu" ? data.type : "autre";
   const plan: EntitiesPlan = {
     kind,
+    terms: strings(data.termes),
     classes: strings(data.categories),
     positions: strings(data.postes),
     occupations: strings(data.metiers),
@@ -669,8 +723,33 @@ async function collectFromWikidata(c: CollecteRecord, found: RowSet): Promise<bo
     await addLog(c.id, `Analyse Wikidata ignorée : ${(e as Error).message}`, "warn");
   }
   if (!entities) return false;
-  await collectEntities(c, entities, found);
+  await entitiesFromKnowledgeBase(c, entities, found);
+  if (found.size < c.maxRows) await collectEntities(c, entities, found);
   return true;
+}
+
+/** Organisations et personnes déjà dans la base commune (corrigées par la communauté), avant Wikidata. */
+async function entitiesFromKnowledgeBase(c: CollecteRecord, plan: EntitiesPlan, found: RowSet) {
+  if ((plan.kind !== "organisation" && plan.kind !== "personne") || !plan.terms.length) return;
+  try {
+    const known = await findEntities(plan.kind, { terms: plan.terms, countries: plan.countries }, c.maxRows - found.size);
+    if (!known.length) return;
+    found.add(
+      known.map((x) => {
+        const v = (k: string) => (x.fields[k]?.v === undefined ? undefined : String(x.fields[k].v));
+        const fields: WikidataEntity["fields"] =
+          plan.kind === "organisation"
+            ? { nom: x.name, categorie: x.category ?? v("type"), sigle: v("sigle"), pays: v("pays"), ville: x.city ?? v("ville"), description: v("description"), telephone: v("telephone"), email: v("email"), site_web: v("site_web"), wikidata: v("wikidata") }
+            : { nom: x.name, poste: v("fonction"), profession: x.category ?? undefined, wikipedia: v("page_profil"), wikidata: v("wikidata") };
+        const url = Object.values(x.fields).find((f) => f.url)?.url ?? "";
+        const confidence = Math.min(0.95, 0.8 + 0.05 * (x.confirmations - 1));
+        return { ...entityToRow(c, plan, { id: v("wikidata") ?? x.id, url, fields }), sourceTitle: `Base Luka (confirmé ${x.confirmations} fois)`, confidence };
+      }),
+    );
+    await addLog(c.id, `Base Luka : ${known.length} fiche(s) déjà connue(s).`);
+  } catch (e) {
+    await addLog(c.id, `Base Luka ignorée : ${(e as Error).message}`, "warn");
+  }
 }
 
 /** Fiches trouvées sur Wikidata ; organisations et personnalités alimentent aussi la base commune. */

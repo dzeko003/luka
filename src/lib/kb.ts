@@ -1,9 +1,10 @@
-import { and, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, eq, ilike, inArray, or, type SQL, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { ColumnDef, KbValue } from "@/db/schema";
 import type { Work } from "./connectors/openalex";
 import type { EntityKind, WikidataEntity } from "./connectors/wikidata";
 import { placeFieldOf, type Place, type PlaceField } from "./connectors/places";
+import { categoriesIn, categoryLabel, categoryWords, type CategoryCode, wordsRegex } from "./categories";
 import {
   acceptsField,
   cityOfZone,
@@ -109,7 +110,7 @@ export async function upsertEntities(records: KbRecord[], src: string): Promise<
       if (!old) {
         const [created] = await db
           .insert(schema.entities)
-          .values({ type: "lieu", key, name: r.name, city: r.city, category: r.category ?? (incoming.categorie?.v as string | undefined) ?? null, fields: incoming })
+          .values({ type: "lieu", key, name: r.name, city: r.city, category: categoryLabel(r.category ?? (incoming.categorie?.v as string | undefined)), fields: incoming })
           .onConflictDoNothing()
           .returning();
         if (created) {
@@ -121,7 +122,7 @@ export async function upsertEntities(records: KbRecord[], src: string): Promise<
       const fields = mergeFields(old.fields, incoming, now);
       const [saved] = await db
         .update(schema.entities)
-        .set({ fields, confirmations: old.confirmations + 1, category: old.category ?? r.category ?? null, updatedAt: new Date() })
+        .set({ fields, confirmations: old.confirmations + 1, category: old.category ?? categoryLabel(r.category ?? (incoming.categorie?.v as string | undefined)), updatedAt: new Date() })
         .where(eq(schema.entities.id, old.id))
         .returning();
       byKey.set(key, saved);
@@ -149,6 +150,9 @@ export async function ingestValidatedRows(collecteId: string, rowIds?: string[])
   }
   if (!mapping.some(([, f]) => f === "nom")) return { added: 0, updated: 0 };
   const city = cityOfZone(c.zone);
+  // Sans colonne « catégorie », le titre de la collecte la donne s'il n'en désigne qu'une (« Pharmacies de Brazzaville »)
+  const fromTitle = categoriesIn(c.title);
+  const category = fromTitle.length === 1 ? fromTitle[0] : undefined;
 
   const conds = [eq(schema.rows.collecteId, collecteId), eq(schema.rows.status, "valide")];
   if (rowIds?.length) conds.push(inArray(schema.rows.id, rowIds));
@@ -164,7 +168,7 @@ export async function ingestValidatedRows(collecteId: string, rowIds?: string[])
       const v = r.data[col];
       if (v !== null && v !== undefined && v !== "" && typeof v !== "boolean") fields[f] = v;
     }
-    return { fields, city: city ?? "", url: r.sourceUrl };
+    return { fields, city: city ?? "", category, url: r.sourceUrl };
   });
   return upsertEntities(records, "collecte");
 }
@@ -189,26 +193,124 @@ export function entityToPlace(x: typeof schema.entities.$inferSelect): { place: 
   return { place: { fields, url }, confidence: Math.min(0.95, 0.8 + 0.05 * (x.confirmations - 1)) };
 }
 
-/** Établissements connus d'une ville qui correspondent aux termes de la recherche (catégorie ou nom). */
-export async function findInCity(city: string, terms: string[], limit: number) {
-  const words = [...new Set(terms.flatMap((t) => norm(t).split(" ")).filter((w) => w.length > 3))].slice(0, 12);
-  if (!city || !words.length || limit <= 0) return [];
-  // Racine des mots (« pharmacies » → « pharmaci ») pour attraper singulier et pluriel
-  const likes = words.map((w) => `%${w.replace(/(es|s|x)$/, "")}%`);
-  const unaccent = (col: typeof schema.entities.category | typeof schema.entities.name) =>
-    sql`translate(lower(coalesce(${col}, '')), 'àâäéèêëîïôöùûüç', 'aaaeeeeiioouuuc')`;
+/** Texte d'une colonne ou d'un champ, en minuscules et sans accents, pour le comparer aux mots cherchés. */
+const plain = (x: SQL) => sql`translate(lower(coalesce(${x}, '')), 'àâäéèêëîïôöùûüçœ', 'aaaeeeeiioouuuco')`;
+const field = (k: string) => sql`${e.fields} -> ${k} ->> 'v'`;
+/** Une des expressions contient l'un des mots (entiers, au singulier ou au pluriel). */
+function matchesWords(cols: SQL[], words: string[]) {
+  const re = wordsRegex(words);
+  return re ? or(...cols.map((col) => sql`${plain(col)} ~ ${re}`)) : undefined;
+}
+
+/**
+ * Établissements connus d'une ville. Les catégories de la demande (liste fermée) sont cherchées par tous leurs
+ * synonymes dans la catégorie et le nom des fiches : « officines » retrouve les fiches rangées en « Pharmacie ».
+ * Sans catégorie reconnue, les termes de la recherche servent tels quels.
+ */
+export async function findInCity(city: string, what: { categories: CategoryCode[]; terms: string[] }, limit: number) {
+  if (!city || limit <= 0) return [];
+  const words = what.categories.length ? categoryWords(what.categories) : what.terms.flatMap((t) => norm(t).split(" ")).filter((w) => w.length > 3).slice(0, 12);
+  const match = matchesWords([sql`${e.category}`, sql`${e.name}`], words);
+  if (!match) return [];
   return db
     .select()
     .from(e)
-    .where(
-      and(
-        isPlace,
-        sql`translate(lower(${schema.entities.city}), 'àâäéèêëîïôöùûüç', 'aaaeeeeiioouuuc') = ${norm(city)}`,
-        or(...likes.flatMap((l) => [sql`${unaccent(schema.entities.category)} like ${l}`, sql`${unaccent(schema.entities.name)} like ${l}`])),
-      ),
-    )
-    .orderBy(sql`${schema.entities.confirmations} desc`)
+    .where(and(isPlace, sql`${plain(sql`${e.city}`)} = ${norm(city)}`, match))
+    .orderBy(sql`${e.confirmations} desc`)
     .limit(limit);
+}
+
+/** Noms d'un pays tels qu'ils figurent dans les fiches (code ISO d'OpenAlex, nom français de Wikidata). */
+function countryNames(code: string) {
+  const known: Record<string, string[]> = {
+    CG: ["republique du congo", "congo", "congo brazzaville"],
+    CD: ["republique democratique du congo", "rd congo", "rdc", "congo kinshasa"],
+  };
+  const fr = new Intl.DisplayNames(["fr"], { type: "region" }).of(code);
+  const en = new Intl.DisplayNames(["en"], { type: "region" }).of(code);
+  return [...new Set([...(known[code] ?? []), ...[fr, en].filter((n): n is string => !!n && n !== code).map(norm)])];
+}
+
+/** La valeur « pays » (alias de table donné) correspond à l'un des pays demandés. */
+function inCountries(fieldsCol: SQL, countries: string[]) {
+  const pays = sql`translate(lower(regexp_replace(coalesce(${fieldsCol} -> 'pays' ->> 'v', ''), '[^[:alnum:]]+', ' ', 'g')), 'àâäéèêëîïôöùûüç', 'aaaeeeeiioouuuc')`;
+  const names = countries.flatMap(countryNames);
+  return sql`(upper(${fieldsCol} -> 'pays' ->> 'v') in (${sql.join(countries.map((c) => sql`${c}`), sql`, `)}) or trim(${pays}) in (${sql.join(names.map((n) => sql`${n}`), sql`, `)}))`;
+}
+
+/**
+ * Organisations ou personnes déjà connues, avant d'interroger Wikidata. Les termes (« banque », « président de la
+ * République du Congo ») sont cherchés dans la catégorie, le type ou la fonction. Une personne n'a pas de pays :
+ * elle est retenue si elle est membre d'une organisation du pays demandé.
+ */
+export async function findEntities(type: "organisation" | "personne", what: { terms: string[]; countries: string[] }, limit: number) {
+  if (limit <= 0) return [];
+  const cols = type === "organisation" ? [sql`${e.category}`, field("type")] : [sql`${e.category}`, field("fonction")];
+  const match = matchesWords(cols, what.terms);
+  if (!match) return [];
+  const conds = [eq(e.type, type), match];
+  if (what.countries.length) {
+    conds.push(
+      type === "organisation"
+        ? inCountries(sql`kb_entities.fields`, what.countries)
+        : sql`exists (select 1 from entity_links m join kb_entities o on o.id = m.to_id where m.from_id = kb_entities.id and m.relation = 'membre_de' and ${inCountries(sql`o.fields`, what.countries)})`,
+    );
+  }
+  return db.select().from(e).where(and(...conds)).orderBy(sql`${e.confirmations} desc`).limit(limit);
+}
+
+export type KnownWork = { entity: typeof schema.entities.$inferSelect; authors: string[]; institutions: string[]; countries: string[] };
+
+/**
+ * Publications déjà connues, avant d'interroger OpenAlex : mots-clés dans le titre ou le résumé, discipline,
+ * période, et pays des institutions de leurs auteurs. Les plus récentes d'abord, avec auteurs et institutions.
+ */
+export async function findPublications(
+  what: { keywords: string[]; disciplines: string[]; countries: string[]; from: string | null; to: string | null },
+  limit: number,
+): Promise<KnownWork[]> {
+  if (limit <= 0) return [];
+  const conds = [eq(e.type, "publication")];
+  const byWords = matchesWords([sql`${e.name}`, field("resume")], what.keywords);
+  const byDiscipline = matchesWords([sql`${e.category}`, field("discipline")], what.disciplines);
+  if (byWords) conds.push(byWords);
+  if (byDiscipline) conds.push(byDiscipline);
+  if (!byWords && !byDiscipline && !what.countries.length) return [];
+  const year = sql`case when ${field("annee")} ~ '^[0-9]{4}$' then (${field("annee")})::int end`;
+  if (what.from) conds.push(sql`${year} >= ${Number(what.from.slice(0, 4))}`);
+  if (what.to) conds.push(sql`${year} <= ${Number(what.to.slice(0, 4))}`);
+  if (what.countries.length) {
+    conds.push(sql`exists (select 1 from entity_links a join entity_links m on m.from_id = a.from_id and m.relation = 'membre_de'
+      join kb_entities o on o.id = m.to_id where a.to_id = kb_entities.id and a.relation = 'auteur_de' and ${inCountries(sql`o.fields`, what.countries)})`);
+  }
+  const pubs = await db.select().from(e).where(and(...conds)).orderBy(sql`${year} desc nulls last`, sql`${e.confirmations} desc`).limit(limit);
+  if (!pubs.length) return [];
+
+  // Auteurs de ces publications, et leurs institutions
+  const l = schema.entityLinks;
+  const authorLinks = await db
+    .select({ pub: l.toId, id: e.id, name: e.name })
+    .from(l)
+    .innerJoin(e, eq(e.id, l.fromId))
+    .where(and(eq(l.relation, "auteur_de"), inArray(l.toId, pubs.map((p) => p.id))));
+  const people = [...new Set(authorLinks.map((a) => a.id))];
+  const orgLinks = people.length
+    ? await db
+        .select({ person: l.fromId, name: e.name, pays: sql<string | null>`${e.fields} -> 'pays' ->> 'v'` })
+        .from(l)
+        .innerJoin(e, eq(e.id, l.toId))
+        .where(and(eq(l.relation, "membre_de"), inArray(l.fromId, people)))
+    : [];
+  return pubs.map((entity) => {
+    const authors = authorLinks.filter((a) => a.pub === entity.id);
+    const orgs = orgLinks.filter((o) => authors.some((a) => a.id === o.person));
+    return {
+      entity,
+      authors: [...new Set(authors.map((a) => a.name))],
+      institutions: [...new Set(orgs.map((o) => o.name))],
+      countries: [...new Set(orgs.map((o) => o.pays).filter((p): p is string => !!p))],
+    };
+  });
 }
 
 /** Établissements connus, retrouvés par leur nom exact dans une ville (enrichissement d'un fichier). */
