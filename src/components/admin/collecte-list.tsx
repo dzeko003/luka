@@ -73,11 +73,18 @@ export function CollecteList({ collectes, showUser = true }: { collectes: AdminC
                   </div>
                 </dl>
                 {x.error && <p className="rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-[12.5px] text-danger">{x.error}</p>}
-                {showUser && (
-                  <Link href={`/admin/utilisateurs/${x.userId}`} className="inline-flex text-[12.5px] font-medium underline underline-offset-2">
-                    Voir la fiche de {x.userName || x.userEmail}
-                  </Link>
-                )}
+                <div className="flex flex-wrap gap-x-5 gap-y-1">
+                  {x.rows > 0 && (
+                    <Link href={`/admin/collectes/${x.id}`} className="inline-flex text-[12.5px] font-medium underline underline-offset-2">
+                      Voir les résultats ({int(x.rows)} ligne{x.rows > 1 ? "s" : ""})
+                    </Link>
+                  )}
+                  {showUser && (
+                    <Link href={`/admin/utilisateurs/${x.userId}`} className="inline-flex text-[12.5px] font-medium underline underline-offset-2">
+                      Voir la fiche de {x.userName || x.userEmail}
+                    </Link>
+                  )}
+                </div>
               </div>
             </details>
           </li>

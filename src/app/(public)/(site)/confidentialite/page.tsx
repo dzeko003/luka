@@ -66,7 +66,12 @@ export default function Page() {
               <li>créer et sécuriser ton compte ;</li>
               <li>réaliser tes collectes et conserver tes résultats ;</li>
               <li>appliquer les limites de ta formule et prévenir les abus ;</li>
-              <li>t&apos;informer de l&apos;avancement de tes collectes.</li>
+              <li>t&apos;informer de l&apos;avancement de tes collectes ;</li>
+              <li>
+                améliorer la qualité des résultats : l&apos;équipe Luka peut consulter tes demandes et les tableaux obtenus, uniquement
+                depuis un espace d&apos;administration protégé par une double authentification. Ils ne sont jamais montrés à d&apos;autres
+                utilisateurs.
+              </li>
             </ul>
           ),
         },
