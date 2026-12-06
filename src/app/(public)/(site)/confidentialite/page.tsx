@@ -105,6 +105,11 @@ export default function Page() {
                 photo, même si une source les publie.
               </p>
               <p>
+                <strong>La base est publique.</strong> Chaque fiche (lieu, organisation, personne, publication) a sa page, consultable
+                sans compte depuis la page Explorer et trouvable par les moteurs de recherche, avec ses sources et le nombre de
+                confirmations. Ni ton nom ni tes collectes n&apos;y apparaissent.
+              </p>
+              <p>
                 Un établissement ou une personne qui souhaite faire retirer ou corriger une information peut nous écrire à <Contact /> :
                 la fiche est corrigée ou supprimée, avec ses liens (par exemple, une personne et la liste de ses publications).
               </p>
