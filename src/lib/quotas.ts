@@ -26,14 +26,20 @@ async function globalLlmCallsToday() {
   return r.n;
 }
 
+/** Note une collecte lancée : la limite par jour la compte même si elle est supprimée ensuite. */
+export async function recordCollecteStart(userId: string, kind: "collecte" | "enrichissement") {
+  await db.insert(schema.collecteStarts).values({ userId, kind });
+}
+
 /** Vérifie toutes les limites avant de lancer une collecte (selon la formule de l'utilisateur). */
 export async function checkCollecteQuota(user: { id: string; blocked?: boolean | null; plan?: string | null }): Promise<QuotaStatus> {
   await loadSettings();
   const limitPerDay = tierLimits(user.plan).collectesPerDay;
+  // Collectes lancées aujourd'hui, y compris celles supprimées depuis
   const [{ n: usedToday }] = await db
     .select({ n: count() })
-    .from(schema.collectes)
-    .where(and(eq(schema.collectes.userId, user.id), gte(schema.collectes.createdAt, startOfDayUtc())));
+    .from(schema.collecteStarts)
+    .where(and(eq(schema.collecteStarts.userId, user.id), gte(schema.collecteStarts.createdAt, startOfDayUtc())));
 
   const base = { usedToday, limitPerDay };
   if (user.blocked) return { ...base, ok: false, reason: "Ton compte est suspendu. Contacte l'administrateur." };

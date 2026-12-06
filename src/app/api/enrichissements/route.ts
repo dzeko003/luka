@@ -3,7 +3,7 @@ import { db, schema } from "@/db";
 import type { ColumnDef } from "@/db/schema";
 import { apiUser, jsonError } from "@/lib/api";
 import { limits, tierLimits } from "@/lib/config";
-import { checkCollecteQuota } from "@/lib/quotas";
+import { checkCollecteQuota, recordCollecteStart } from "@/lib/quotas";
 import { columnSchema } from "@/lib/suggest";
 
 /*
@@ -68,6 +68,7 @@ export async function POST(req: Request) {
     .insert(schema.collectes)
     .values({ userId: user.id, title, request, columns: [...fileDefs.map((f) => f.def), ...newDefs], maxRows, tier, kind: "enrichissement", input, shareData: share })
     .returning({ id: schema.collectes.id });
+  await recordCollecteStart(user.id, "enrichissement");
 
   return Response.json({ id: c.id, rows: input.length, maxRows }, { status: 201 });
 }
