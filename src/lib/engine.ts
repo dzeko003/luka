@@ -16,7 +16,7 @@ import { chatJson } from "./llm";
 import { collecteMail, sendMail } from "./mailer";
 import { notify } from "./notifications";
 import { CATEGORIES, CATEGORY_CODES, categoriesIn, categoryFilters, categoryOfOsm, type CategoryCode, isCategory } from "./categories";
-import { cityOfZone, entityToPlace, findEntities, findInCity, findPublications, ingestWikidata, ingestWorks, type KnownWork } from "./kb";
+import { baseSourceTitle, cityOfZone, entityConfidence, entityToPlace, findEntities, findInCity, findPublications, ingestWikidata, ingestWorks, isStaleEntity, type KnownWork } from "./kb";
 import { mergeRefresh, refreshDone, refreshReset } from "./refresh";
 import { reportError } from "./monitoring";
 import { loadSettings } from "./settings";
@@ -181,21 +181,28 @@ export function placeToRow(c: CollecteRecord, plan: PlacesPlan, p: Place, source
 }
 
 /** Base Luka : établissements déjà vérifiés par d'autres utilisateurs, utilisés avant toute autre source. */
-async function fromKnowledgeBase(c: CollecteRecord, plan: PlacesPlan, found: RowSet) {
+async function fromKnowledgeBase(c: CollecteRecord, plan: PlacesPlan, found: RowSet): Promise<ExtractedRow[]> {
   try {
     const what = { categories: plan.categories, terms: [...plan.searches, ...plan.filters.flatMap((f) => f.values)] };
-    const known = (await Promise.all(plan.zones.slice(0, 5).map((z) => findInCity(cityOfZone(z) ?? "", what, c.maxRows)))).flat();
+    const known = (await Promise.all(plan.zones.slice(0, 5).map((z) => findInCity(cityOfZone(z) ?? "", what, c.maxRows)))).flat().slice(0, c.maxRows);
     if (plan.categories.length) await addLog(c.id, `Catégories : ${plan.categories.map((k) => CATEGORIES[k].label).join(", ")}.`);
-    if (!known.length) return;
-    found.add(
-      known.slice(0, c.maxRows).map((e) => {
-        const { place, confidence } = entityToPlace(e);
-        return placeToRow(c, plan, place, `Base Luka (confirmé ${e.confirmations} fois)`, confidence);
-      }),
+    if (!known.length) return [];
+    const toRow = (e: (typeof known)[number]) => {
+      const { place, confidence } = entityToPlace(e);
+      return placeToRow(c, plan, place, baseSourceTitle(e), confidence);
+    };
+    const fresh = known.filter((e) => !isStaleEntity(e));
+    const stale = known.filter(isStaleEntity);
+    found.add(fresh.map(toRow));
+    await addLog(
+      c.id,
+      `Base Luka : ${fresh.length} établissement(s) déjà connu(s) et vérifié(s)` +
+        (stale.length ? `, ${stale.length} non revérifié(s) depuis plus d'un an, recoupé(s) avec les autres sources.` : "."),
     );
-    await addLog(c.id, `Base Luka : ${Math.min(known.length, c.maxRows)} établissement(s) déjà connu(s) et vérifié(s).`);
+    return stale.map(toRow);
   } catch (e) {
     await addLog(c.id, `Base Luka ignorée : ${(e as Error).message}`, "warn");
+    return [];
   }
 }
 
@@ -450,11 +457,11 @@ function knownWorkToRow(c: CollecteRecord, plan: ScholarPlan, k: KnownWork): Ext
   const fields: Work["fields"] = { titre: k.entity.name, auteurs: k.authors.join(", "), institutions: k.institutions.join(", "), pays: k.countries.join(", ") };
   for (const [f, val] of Object.entries(k.entity.fields)) if ((SCHOLAR_FIELDS as readonly string[]).includes(f)) fields[f as ScholarField] = val.v;
   const url = Object.values(k.entity.fields).find((v) => v.url)?.url ?? (fields.lien ? String(fields.lien) : "");
-  return { ...workToRow(c, plan, { openalex: "", fields, url, authors: [] }), sourceTitle: `Base Luka (confirmé ${k.entity.confirmations} fois)` };
+  return { ...workToRow(c, plan, { openalex: "", fields, url, authors: [] }), sourceTitle: baseSourceTitle(k.entity), confidence: Math.max(entityConfidence(k.entity), 0.85) };
 }
 
 /** Publications déjà dans la base commune, avant OpenAlex. Le tri par citations reste à OpenAlex, seul à les compter. */
-async function worksFromKnowledgeBase(c: CollecteRecord, plan: ScholarPlan, keywords: string[], found: RowSet) {
+async function worksFromKnowledgeBase(c: CollecteRecord, plan: ScholarPlan, keywords: string[], found: RowSet): Promise<ExtractedRow[] | undefined> {
   if (plan.sort === "cite") return;
   try {
     const known = await findPublications(
@@ -462,8 +469,11 @@ async function worksFromKnowledgeBase(c: CollecteRecord, plan: ScholarPlan, keyw
       c.maxRows - found.size,
     );
     if (!known.length) return;
-    found.add(known.map((k) => knownWorkToRow(c, plan, k)));
-    await addLog(c.id, `Base Luka : ${known.length} publication(s) déjà connue(s).`);
+    // Une publication ne change pas : seule une fiche jamais revérifiée depuis un an attend qu'OpenAlex la recoupe
+    const fresh = known.filter((k) => !isStaleEntity(k.entity));
+    found.add(fresh.map((k) => knownWorkToRow(c, plan, k)));
+    await addLog(c.id, `Base Luka : ${fresh.length} publication(s) déjà connue(s).`);
+    return known.filter((k) => isStaleEntity(k.entity)).map((k) => knownWorkToRow(c, plan, k));
   } catch (e) {
     await addLog(c.id, `Base Luka ignorée : ${(e as Error).message}`, "warn");
   }
@@ -479,7 +489,7 @@ async function collectWorks(c: CollecteRecord, plan: ScholarPlan, found: RowSet)
   }
   // Discipline introuvable dans la classification : elle est cherchée comme un mot-clé
   const keywords = disciplines.length < plan.disciplines.length && !plan.keywords.length ? plan.disciplines : plan.keywords;
-  await worksFromKnowledgeBase(c, plan, plan.keywords, found);
+  const staleWorks = (await worksFromKnowledgeBase(c, plan, plan.keywords, found)) ?? [];
   if (found.size >= c.maxRows) return;
   const what = [
     disciplines.length ? `discipline : ${disciplines.map((d) => d.name).join(", ")}` : null,
@@ -499,6 +509,7 @@ async function collectWorks(c: CollecteRecord, plan: ScholarPlan, found: RowSet)
   } catch (e) {
     await addLog(c.id, `OpenAlex ignoré : ${(e as Error).message}`, "warn");
   }
+  found.add(staleWorks);
   await setProgress(c.id, 45);
 }
 
@@ -723,32 +734,34 @@ async function collectFromWikidata(c: CollecteRecord, found: RowSet): Promise<bo
     await addLog(c.id, `Analyse Wikidata ignorée : ${(e as Error).message}`, "warn");
   }
   if (!entities) return false;
-  await entitiesFromKnowledgeBase(c, entities, found);
+  const stale = await entitiesFromKnowledgeBase(c, entities, found);
   if (found.size < c.maxRows) await collectEntities(c, entities, found);
+  found.add(stale);
   return true;
 }
 
 /** Organisations et personnes déjà dans la base commune (corrigées par la communauté), avant Wikidata. */
-async function entitiesFromKnowledgeBase(c: CollecteRecord, plan: EntitiesPlan, found: RowSet) {
-  if ((plan.kind !== "organisation" && plan.kind !== "personne") || !plan.terms.length) return;
+async function entitiesFromKnowledgeBase(c: CollecteRecord, plan: EntitiesPlan, found: RowSet): Promise<ExtractedRow[]> {
+  if ((plan.kind !== "organisation" && plan.kind !== "personne") || !plan.terms.length) return [];
   try {
     const known = await findEntities(plan.kind, { terms: plan.terms, countries: plan.countries }, c.maxRows - found.size);
-    if (!known.length) return;
-    found.add(
-      known.map((x) => {
+    if (!known.length) return [];
+    const toRow = (x: (typeof known)[number]) => {
         const v = (k: string) => (x.fields[k]?.v === undefined ? undefined : String(x.fields[k].v));
         const fields: WikidataEntity["fields"] =
           plan.kind === "organisation"
             ? { nom: x.name, categorie: x.category ?? v("type"), sigle: v("sigle"), pays: v("pays"), ville: x.city ?? v("ville"), description: v("description"), telephone: v("telephone"), email: v("email"), site_web: v("site_web"), wikidata: v("wikidata") }
             : { nom: x.name, poste: v("fonction"), profession: x.category ?? undefined, wikipedia: v("page_profil"), wikidata: v("wikidata") };
         const url = Object.values(x.fields).find((f) => f.url)?.url ?? "";
-        const confidence = Math.min(0.95, 0.8 + 0.05 * (x.confirmations - 1));
-        return { ...entityToRow(c, plan, { id: v("wikidata") ?? x.id, url, fields }), sourceTitle: `Base Luka (confirmé ${x.confirmations} fois)`, confidence };
-      }),
-    );
-    await addLog(c.id, `Base Luka : ${known.length} fiche(s) déjà connue(s).`);
+        return { ...entityToRow(c, plan, { id: v("wikidata") ?? x.id, url, fields }), sourceTitle: baseSourceTitle(x), confidence: entityConfidence(x) };
+    };
+    const fresh = known.filter((x) => !isStaleEntity(x));
+    found.add(fresh.map(toRow));
+    await addLog(c.id, `Base Luka : ${fresh.length} fiche(s) déjà connue(s).`);
+    return known.filter(isStaleEntity).map(toRow);
   } catch (e) {
     await addLog(c.id, `Base Luka ignorée : ${(e as Error).message}`, "warn");
+    return [];
   }
 }
 
@@ -1210,6 +1223,8 @@ export async function runCollecte(collecteId: string) {
   // Sources payantes : uniquement pour les collectes Premium, avec un plafond de dépense
   const budget = c.tier === "premium" && apifyAvailable() ? new Budget(apify.maxUsdPerCollecte) : null;
   let plan: PlacesPlan | null = null;
+  // Fiches anciennes de la base : ajoutées après les autres sources, qui les recoupent (une valeur récente l'emporte)
+  let staleBase: ExtractedRow[] = [];
   // Source structurée qui a répondu (pour le journal)
   let source = "lieu(x) trouvé(s) sur les cartes";
   // Part de la demande qu'une source structurée doit couvrir pour se passer de la recherche web
@@ -1228,7 +1243,7 @@ export async function runCollecte(collecteId: string) {
     if (c.tier === "premium" && !budget) await addLog(c.id, "Google Maps indisponible (APIFY_TOKEN manquant) : sources gratuites uniquement.", "warn");
     if (plan) {
       await db.update(schema.collectes).set({ zone: plan.zones[0] }).where(eq(schema.collectes.id, c.id));
-      await fromKnowledgeBase(c, plan, found);
+      staleBase = await fromKnowledgeBase(c, plan, found);
       // Institutions connues : Wikidata donne les fiches de référence, les cartes complètent
       if (plan.known) await collectFromWikidata(c, found);
       await collectPlaces(c, plan, found, budget);
@@ -1288,6 +1303,7 @@ export async function runCollecte(collecteId: string) {
       await addLog(c.id, "Aucune clé de recherche web : réponse à partir des connaissances du modèle.", "warn");
     }
 
+    found.add(staleBase);
     if (docs.length === 0) {
       if (found.size === 0) found.add(await extractRows(c, [], c.maxRows));
     } else {

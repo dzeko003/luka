@@ -27,7 +27,7 @@ import {
   setProgress,
   type Value,
 } from "./engine";
-import { cityOfZone, entityToPlace, findByNames, kbKey } from "./kb";
+import { baseSourceTitle, cityOfZone, entityToPlace, findByNames, kbKey } from "./kb";
 import { chatJson } from "./llm";
 import { notify } from "./notifications";
 import { reportError } from "./monitoring";
@@ -128,7 +128,7 @@ async function fromKnowledgeBase(c: CollecteRecord, rows: ExtractedRow[], keyCol
       const e = known.get(kbKey(String(r.data[keyCol] ?? ""), city));
       if (!e) continue;
       const { place, confidence } = entityToPlace(e);
-      if (fillFromPlace(r, place, cols, plan, `Base Luka (confirmé ${e.confirmations} fois)`, confidence)) n++;
+      if (fillFromPlace(r, place, cols, plan, baseSourceTitle(e), confidence)) n++;
     }
     if (n) await addLog(c.id, `Base Luka : ${n} ligne(s) complétée(s) avec des établissements déjà connus.`);
   } catch (e) {

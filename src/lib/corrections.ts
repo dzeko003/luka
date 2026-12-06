@@ -83,6 +83,6 @@ export async function applyCorrection(x: Entity, changes: Changes, sourceUrl: st
   }
   await db
     .update(schema.entities)
-    .set({ name, key, fields, category: typeof changes.categorie?.after === "string" && changes.categorie.after.trim() ? changes.categorie.after.trim() : x.category, updatedAt: new Date() })
+    .set({ name, key, fields, verifiedAt: new Date(), category: typeof changes.categorie?.after === "string" && changes.categorie.after.trim() ? changes.categorie.after.trim() : x.category, updatedAt: new Date() })
     .where(eq(schema.entities.id, x.id));
 }

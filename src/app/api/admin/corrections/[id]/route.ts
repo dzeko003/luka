@@ -36,7 +36,7 @@ export async function POST(req: Request, { params }: Ctx) {
   if (!claimed) return jsonError("Cette correction a déjà été traitée");
 
   if (action === "reject") {
-    await notify(k.userId, { title: `Proposition non retenue : ${x.name}`, body: note || "L'équipe n'a pas pu la confirmer.", href: ficheHref(x) });
+    if (k.userId) await notify(k.userId, { title: `Proposition non retenue : ${x.name}`, body: note || "L'équipe n'a pas pu la confirmer.", href: ficheHref(x) });
     return Response.json({ status: "rejected" });
   }
 
@@ -48,7 +48,8 @@ export async function POST(req: Request, { params }: Ctx) {
     await db.update(c).set({ status: "pending", reviewNote: null, reviewedBy: null, reviewedAt: null }).where(eq(c.id, id));
     return jsonError((err as Error).message, 409);
   }
-  await notify(k.userId, {
+  if (k.userId)
+    await notify(k.userId, {
     title: k.kind === "retrait" ? `Fiche retirée : ${x.name}` : `Merci ! Correction acceptée : ${x.name}`,
     body: k.kind === "retrait" ? "Ta demande de retrait a été acceptée." : "La fiche publique est à jour.",
     href: k.kind === "retrait" ? "/explorer" : undefined,

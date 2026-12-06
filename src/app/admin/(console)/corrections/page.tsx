@@ -16,14 +16,15 @@ export default async function Page() {
   const list = await db
     .select({ k, userEmail: schema.user.email, entity: { id: e.id, type: e.type, name: e.name, city: e.city, fields: e.fields } })
     .from(k)
-    .innerJoin(schema.user, eq(schema.user.id, k.userId))
+    // Sans auteur : signalement de la revérification de nuit
+    .leftJoin(schema.user, eq(schema.user.id, k.userId))
     .innerJoin(e, eq(e.id, k.entityId))
     // Les propositions à vérifier d'abord, puis les plus récentes
     .orderBy(sql`${k.status} = 'pending' desc`, desc(k.createdAt))
     .limit(150);
 
   // Propositions déjà faites par chaque auteur et acceptées : aide à juger de sa fiabilité
-  const authors = [...new Set(list.map((r) => r.k.userId))];
+  const authors = [...new Set(list.map((r) => r.k.userId).filter((u): u is string => u !== null))];
   const track = authors.length
     ? await db
         .select({ userId: k.userId, approved: sql<number>`count(*) filter (where ${k.status} = 'approved')`.mapWith(Number), total: sql<number>`count(*)`.mapWith(Number) })
@@ -42,7 +43,7 @@ export default async function Page() {
     reviewNote: x.reviewNote,
     createdAt: x.createdAt.toISOString(),
     userEmail,
-    record: { approved: byUser.get(x.userId)?.approved ?? 0, total: byUser.get(x.userId)?.total ?? 0 },
+    record: x.userId ? { approved: byUser.get(x.userId)?.approved ?? 0, total: byUser.get(x.userId)?.total ?? 0 } : null,
     entity: { name: entity.name, city: entity.city, type: typeLabel(entity.type as EntityType), href: ficheHref(entity) },
     // La valeur actuelle peut avoir changé depuis la proposition : les deux sont montrées
     changes: Object.entries(x.changes).map(([key, c]) => ({
