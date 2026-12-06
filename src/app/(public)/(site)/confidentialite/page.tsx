@@ -130,6 +130,10 @@ export default function Page() {
                   d&apos;une demande (par exemple « banque », « Congo »).
                 </li>
                 <li>
+                  <strong>Banque mondiale</strong>, <strong>Organisation mondiale de la santé</strong> et <strong>FAO</strong> : reçoivent
+                  les codes d&apos;indicateurs ou de produits agricoles, les pays et les années tirés d&apos;une demande de statistiques.
+                </li>
+                <li>
                   <strong>Fournisseur de modèle d&apos;IA</strong> : reçoit ta demande et le texte des pages lues, afin
                   d&apos;en extraire les données.
                 </li>

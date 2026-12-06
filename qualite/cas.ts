@@ -189,6 +189,15 @@ export const CAS: Cas[] = [
     attentes: { minLignes: 7, contient: ["2015", "2020", "2023"], remplies: { population: 1 } },
   },
   {
+    id: "paludisme-stats",
+    forme: "statistiques",
+    secteur: "santé",
+    demande: "Incidence du paludisme en République du Congo et en RDC, par année depuis 2018",
+    colonnes: [col("pays", "Pays"), col("annee", "Année", "nombre"), col("incidence", "Incidence", "nombre")],
+    // 10 lignes au plus par question : les plus récentes (deux pays, cinq années) passent avant 2018
+    attentes: { minLignes: 6, contient: ["2022"], remplies: { incidence: 1, pays: 1 } },
+  },
+  {
     id: "production-manioc",
     forme: "statistiques",
     secteur: "agronomie",
