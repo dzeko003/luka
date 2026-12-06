@@ -106,7 +106,7 @@ export async function getFiche(id: string) {
 
 export const PAGE_SIZE = 30;
 
-/** Recherche publique : nom, ville ou catégorie ; les fiches les plus confirmées puis les plus récentes d'abord. */
+/** Recherche publique : nom, ville ou catégorie ; les fiches les plus confirmées puis les plus récemment vérifiées d'abord. */
 export async function searchFiches(opts: { q?: string; type?: EntityType; city?: string; page?: number }) {
   const q = opts.q?.trim().slice(0, 100) ?? "";
   const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
@@ -118,10 +118,10 @@ export async function searchFiches(opts: { q?: string; type?: EntityType; city?:
   const page = Math.max(1, Math.min(opts.page ?? 1, 1000));
   const [rows, [{ total }], byType, cities] = await Promise.all([
     db
-      .select({ id: e.id, type: e.type, name: e.name, city: e.city, category: e.category, confirmations: e.confirmations, updatedAt: e.updatedAt })
+      .select({ id: e.id, type: e.type, name: e.name, city: e.city, category: e.category, confirmations: e.confirmations, verifiedAt: e.verifiedAt })
       .from(e)
       .where(where)
-      .orderBy(desc(e.confirmations), desc(e.updatedAt), asc(e.name))
+      .orderBy(desc(e.confirmations), desc(e.verifiedAt), asc(e.name))
       .limit(PAGE_SIZE)
       .offset((page - 1) * PAGE_SIZE),
     db.select({ total: count() }).from(e).where(where),
@@ -137,9 +137,16 @@ export async function searchFiches(opts: { q?: string; type?: EntityType; city?:
   };
 }
 
-/** Toutes les fiches, pour le plan du site (sitemap) : 50 000 adresses au plus par fichier. */
+/**
+ * Toutes les fiches, pour le plan du site (sitemap) : 50 000 adresses au plus par fichier. La page change quand la
+ * fiche est modifiée ou revérifiée (elle affiche la date de vérification) : la plus récente des deux dates.
+ */
 export async function allFiches(limit = 50_000) {
-  return db.select({ id: e.id, type: e.type, name: e.name, city: e.city, updatedAt: e.updatedAt }).from(e).orderBy(desc(e.updatedAt)).limit(limit);
+  const changed = sql<Date>`greatest(${e.updatedAt}, ${e.verifiedAt})`.mapWith((v: string | Date) => new Date(v));
+  return db.select({ id: e.id, type: e.type, name: e.name, city: e.city, updatedAt: changed }).from(e).orderBy(desc(changed)).limit(limit);
 }
+
+/** Au-delà d'un an sans être retrouvée, la fiche avertit que l'information a pu changer. */
+export const isOldFiche = (verifiedAt: Date) => Date.now() - verifiedAt.getTime() > 365 * 86_400_000;
 
 export const typeLabel = (t: EntityType) => ENTITY_LABELS[t]?.one ?? t;
