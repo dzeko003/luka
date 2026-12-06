@@ -15,6 +15,7 @@ const FILTERS = [
   { v: "done", l: "Terminées" },
   { v: "running", l: "En cours" },
   { v: "failed", l: "En échec" },
+  { v: "cancelled", l: "Annulées" },
 ] as const;
 type Status = (typeof schema.collectes.$inferSelect)["status"];
 

@@ -3,6 +3,7 @@ const styles: Record<string, [string, string]> = {
   running: ["En cours", "bg-info-soft text-info"],
   done: ["Terminée", "bg-accent-soft text-accent"],
   failed: ["Échec", "bg-danger-soft text-danger"],
+  cancelled: ["Annulée", "bg-surface-2 text-muted"],
 };
 
 export function StatusBadge({ status }: { status: string }) {
