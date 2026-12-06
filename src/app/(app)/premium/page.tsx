@@ -16,7 +16,7 @@ const plans = (premium: boolean) => [
       "OpenStreetMap, recherche web et sites des établissements",
       "Publications scientifiques et leurs auteurs (OpenAlex)",
       "Organisations, personnalités et sites connus (Wikidata)",
-      "Statistiques officielles (Banque mondiale, OMS)",
+      "Statistiques officielles (Banque mondiale, OMS, FAO)",
       "Export CSV et JSON",
     ],
   },

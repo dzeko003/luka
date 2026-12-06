@@ -1,13 +1,15 @@
 import { openData } from "../config";
 
 /**
- * Statistiques officielles, sans clé : Banque mondiale (indicateurs du développement, CC BY 4.0) et OMS
- * (Observatoire mondial de la santé). La demande est traduite en thèmes ; les indicateurs les plus proches
- * sont choisis dans les catalogues, puis leurs valeurs par pays et par année sont lues directement.
+ * Statistiques officielles : Banque mondiale (indicateurs du développement, CC BY 4.0) et OMS (Observatoire
+ * mondial de la santé), sans clé ; FAO (FAOSTAT : production agricole et animale) avec un compte gratuit
+ * (FAOSTAT_USER, FAOSTAT_PASSWORD). La demande est traduite en thèmes et en produits ; les indicateurs les plus
+ * proches sont choisis dans les catalogues, puis leurs valeurs par pays et par année sont lues directement.
  */
 
 export const WORLD_BANK_ATTRIBUTION = "Banque mondiale (CC BY 4.0)";
 export const WHO_ATTRIBUTION = "OMS, Observatoire mondial de la santé";
+export const FAO_ATTRIBUTION = "FAO (FAOSTAT)";
 
 /** Champs qu'une valeur statistique peut remplir dans une collecte. */
 export const STAT_FIELDS = ["indicateur", "valeur", "annee", "pays", "unite", "code", "source"] as const;
@@ -22,6 +24,10 @@ export type StatQuery = {
   countries: string[];
   from?: number | null;
   to?: number | null;
+  /** Produits agricoles ou animaux, en anglais (« cassava », « cattle ») : production lue dans FAOSTAT. */
+  products?: string[];
+  /** Mesures FAOSTAT voulues pour ces produits (production par défaut). */
+  measures?: FaoMeasure[];
   /** Seulement la valeur la plus récente de chaque indicateur et pays. */
   latestOnly: boolean;
   max: number;
@@ -29,6 +35,10 @@ export type StatQuery = {
 
 export type StatValue = { fields: Partial<Record<StatField, string | number>>; url: string; source: string };
 type Indicator = { code: string; name: string; unit?: string; source: "wb" | "who" };
+
+/** Mesures de la production agricole et animale (domaine QCL de FAOSTAT) et leurs codes d'élément. */
+export const FAO_MEASURES = { production: "2510", superficie: "2312", rendement: "2413", cheptel: "2111", abattus: "2313" } as const;
+export type FaoMeasure = keyof typeof FAO_MEASURES;
 
 const get = async <T>(url: string): Promise<T> => {
   for (let attempt = 0; ; attempt++) {
@@ -147,15 +157,129 @@ async function whoValues(ind: Indicator, q: StatQuery): Promise<StatValue[]> {
     }));
 }
 
+/* ------------------------------ FAOSTAT ------------------------------ */
+
+const FAO = "https://faostatservices.fao.org/api/v1";
+let faoToken: { value: string; until: number } | null = null;
+
+export const faoAvailable = () => !!(process.env.FAOSTAT_USER && process.env.FAOSTAT_PASSWORD);
+
+/** Jeton d'accès FAOSTAT (valable une heure), obtenu avec le compte et gardé jusqu'à une minute de son expiration. */
+async function faoAuth(): Promise<string> {
+  if (faoToken && faoToken.until > Date.now()) return faoToken.value;
+  const res = await fetch(`${FAO}/auth/login`, {
+    method: "POST",
+    headers: { "User-Agent": openData.userAgent, "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ username: process.env.FAOSTAT_USER ?? "", password: process.env.FAOSTAT_PASSWORD ?? "" }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  // Le message d'erreur ne reprend jamais l'identifiant ni le mot de passe
+  if (!res.ok) throw new Error(`connexion à FAOSTAT refusée (${res.status})`);
+  const data = (await res.json()) as { AuthenticationResult?: { AccessToken?: string; ExpiresIn?: number } };
+  const value = data.AuthenticationResult?.AccessToken;
+  if (!value) throw new Error("FAOSTAT n'a pas renvoyé de jeton");
+  faoToken = { value, until: Date.now() + ((data.AuthenticationResult?.ExpiresIn ?? 3600) - 60) * 1000 };
+  return value;
+}
+
+async function faoGet<T>(path: string): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(`${FAO}/${path}`, {
+      headers: { "User-Agent": openData.userAgent, Accept: "application/json", Authorization: `Bearer ${await faoAuth()}` },
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (res.ok) return res.json() as Promise<T>;
+    // Jeton expiré ou refusé : une nouvelle connexion, une fois
+    if (res.status === 401 && attempt === 0) {
+      faoToken = null;
+      continue;
+    }
+    if (attempt === 0 && (res.status === 429 || res.status >= 500)) {
+      await new Promise((r) => setTimeout(r, 3000));
+      continue;
+    }
+    throw new Error(`FAOSTAT a répondu ${res.status}`);
+  }
+}
+
+let faoItems: Promise<{ code: string; label: string }[]> | null = null;
+let faoAreas: Promise<Map<string, string>> | null = null;
+/** Produits du domaine QCL (cultures et produits animaux), chargés une fois par processus. */
+const faoItemList = () =>
+  (faoItems ??= faoGet<{ data: { code: string; label: string }[] }>("en/codes/items/QCL")
+    .then((d) => d.data)
+    .catch((e) => {
+      faoItems = null;
+      throw e;
+    }));
+/** Code ISO à deux lettres → code de pays FAO (Congo = 46). */
+const faoAreaMap = () =>
+  (faoAreas ??= faoGet<{ data: { "Country Code": string; "ISO2 Code": string }[] }>("en/definitions/domain/QCL/area")
+    .then((d) => new Map(d.data.filter((a) => a["ISO2 Code"]).map((a) => [a["ISO2 Code"].toUpperCase(), a["Country Code"]])))
+    .catch((e) => {
+      faoAreas = null;
+      throw e;
+    }));
+
+/** Le produit le plus proche ; à égalité, la forme de base (« Cassava, fresh » plutôt que « Cassava leaves »). */
+function bestItem(product: string, items: { code: string; label: string }[]) {
+  const ranked = items
+    .map((i) => ({ i, s: score(product, i.label) + (/, (fresh|raw|dry)$|^[a-z]+s?$/i.test(i.label) ? 0.05 : 0) - (/oil|leaves|offal|fat|hides|flour/i.test(i.label) && !/oil|leaves|offal|fat|hides|flour/i.test(product) ? 0.3 : 0) }))
+    .sort((a, b) => b.s - a.s);
+  return ranked[0] && ranked[0].s >= 0.5 ? ranked[0].i : null;
+}
+
+type FaoRow = { Zone: string; "Élément": string; Produit: string; "Année": string; "Unité": string; Valeur: string; "Code Produit": string };
+
+async function faoValues(q: StatQuery, onLog?: (m: string) => unknown): Promise<StatValue[]> {
+  const [items, areas] = await Promise.all([faoItemList(), faoAreaMap()]);
+  const chosen = [...new Map((q.products ?? []).slice(0, 4).map((p) => bestItem(p, items)).filter((i) => i !== null).map((i) => [i.code, i])).values()];
+  const areaCodes = q.countries.map((c) => areas.get(c)).filter(Boolean);
+  if (!chosen.length || !areaCodes.length) return [];
+  const elements = [...new Set((q.measures?.length ? q.measures : (["production"] as FaoMeasure[])).map((m) => FAO_MEASURES[m]).filter(Boolean))];
+  await onLog?.(`FAOSTAT : ${chosen.map((i) => i.label).join(", ")}…`);
+  const last = new Date().getFullYear();
+  const years = Array.from({ length: last - (q.from ?? last - 30) + 1 }, (_, k) => (q.from ?? last - 30) + k).filter((y) => !q.to || y <= q.to);
+  const params = new URLSearchParams({ area: areaCodes.join(","), item: chosen.map((i) => i.code).join(","), element: elements.join(","), year: years.join(",") });
+  const data = await faoGet<{ data: FaoRow[] }>(`fr/data/QCL?${params}`);
+  return data.data
+    .filter((r) => r.Valeur !== "" && Number.isFinite(Number(r.Valeur)))
+    .map((r) => ({
+      fields: {
+        indicateur: `${r["Élément"]} — ${r.Produit}`,
+        valeur: Number(r.Valeur),
+        annee: Number(r["Année"]),
+        pays: r.Zone,
+        unite: r["Unité"],
+        code: `QCL ${r["Code Produit"]}`,
+        source: FAO_ATTRIBUTION,
+      },
+      url: "https://www.fao.org/faostat/fr/#data/QCL",
+      source: FAO_ATTRIBUTION,
+    }));
+}
+
 /** Valeurs des indicateurs les plus proches de la demande, des plus récentes aux plus anciennes. */
 export async function searchStats(q: StatQuery, onLog?: (m: string) => unknown): Promise<{ values: StatValue[]; indicators: string[] }> {
   const countries = q.countries.map((c) => c.trim().toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c));
   if (!countries.length) return { values: [], indicators: [] };
   const query = { ...q, countries };
-  const indicators = await chooseIndicators(query, onLog);
-  if (!indicators.length) return { values: [], indicators: [] };
-  await onLog?.(`Statistiques : ${indicators.map((i) => `${i.name} (${i.source === "wb" ? "Banque mondiale" : "OMS"})`).join(" ; ")}…`);
   const values: StatValue[] = [];
+  const names: string[] = [];
+  // Produits agricoles : FAOSTAT d'abord, la source de référence (si le compte est configuré)
+  if (q.products?.length && faoAvailable()) {
+    try {
+      const fao = await faoValues(query, onLog);
+      fao.sort((a, b) => Number(b.fields.annee) - Number(a.fields.annee));
+      values.push(...(q.latestOnly ? fao.filter((x, i) => fao.findIndex((y) => y.fields.pays === x.fields.pays && y.fields.indicateur === x.fields.indicateur) === i) : fao));
+      names.push(...new Set(fao.map((v) => String(v.fields.indicateur))));
+    } catch (e) {
+      await onLog?.(`FAOSTAT ignoré : ${(e as Error).message}`);
+    }
+  } else if (q.products?.length) await onLog?.("FAOSTAT non configuré (FAOSTAT_USER, FAOSTAT_PASSWORD) : production agricole indisponible.");
+  const indicators = q.themes.length || q.codes.length ? await chooseIndicators(query, onLog) : [];
+  if (!indicators.length) return { values: values.slice(0, q.max), indicators: names };
+  await onLog?.(`Statistiques : ${indicators.map((i) => `${i.name} (${i.source === "wb" ? "Banque mondiale" : "OMS"})`).join(" ; ")}…`);
   for (const ind of indicators) {
     try {
       let v = await (ind.source === "wb" ? worldBankValues(ind, query) : whoValues(ind, query));
@@ -166,5 +290,5 @@ export async function searchStats(q: StatQuery, onLog?: (m: string) => unknown):
       await onLog?.(`${ind.name} ignoré : ${(e as Error).message}`);
     }
   }
-  return { values: values.slice(0, q.max), indicators: indicators.map((i) => i.name) };
+  return { values: values.slice(0, q.max), indicators: [...names, ...indicators.map((i) => i.name)] };
 }

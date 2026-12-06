@@ -3,7 +3,7 @@ import { db, schema } from "@/db";
 import type { ColumnDef, LogEntry } from "@/db/schema";
 import { apify, tavilyKey, tierLimits } from "./config";
 import { apifyAvailable, facebookPages, instagramProfiles, instagramUsername, searchGoogleMaps } from "./connectors/apify";
-import { searchStats, STAT_FIELDS, type StatField, type StatValue } from "./connectors/stats";
+import { FAO_MEASURES, type FaoMeasure, searchStats, STAT_FIELDS, type StatField, type StatValue } from "./connectors/stats";
 import { type EntityKind, searchEntities, WIKIDATA_ATTRIBUTION, WIKIDATA_FIELDS, type WikidataEntity, type WikidataField } from "./connectors/wikidata";
 import { OPENALEX_ATTRIBUTION, resolveDisciplines, SCHOLAR_FIELDS, type ScholarField, searchWorks, type Work } from "./connectors/openalex";
 import { OSM_ATTRIBUTION, searchOsmPlaces, type OsmFilter } from "./connectors/osm";
@@ -461,6 +461,8 @@ async function collectWorks(c: CollecteRecord, plan: ScholarPlan, found: RowSet)
 type StatsPlan = {
   themes: string[];
   codes: string[];
+  products: string[];
+  measures: FaoMeasure[];
   countries: string[];
   from: number | null;
   to: number | null;
@@ -475,6 +477,8 @@ async function planStats(c: CollecteRecord): Promise<StatsPlan | null> {
     statistiques?: boolean;
     themes?: unknown[];
     codes?: unknown[];
+    produits?: unknown[];
+    mesures?: unknown[];
     pays?: unknown[];
     depuis?: unknown;
     jusqua?: unknown;
@@ -485,13 +489,18 @@ async function planStats(c: CollecteRecord): Promise<StatsPlan | null> {
       {
         role: "system",
         content:
-          "Tu prépares une recherche de statistiques officielles (Banque mondiale, Organisation mondiale de la santé). Réponds uniquement en JSON :\n" +
-          '{"statistiques": true|false, "themes": ["total population"], "codes": ["SP.POP.TOTL"], "pays": ["CG"], ' +
+          "Tu prépares une recherche de statistiques officielles (Banque mondiale, Organisation mondiale de la santé, FAO). Réponds uniquement en JSON :\n" +
+          '{"statistiques": true|false, "themes": ["total population"], "codes": ["SP.POP.TOTL"], "produits": [], "mesures": [], "pays": ["CG"], ' +
           '"depuis": 2015|null, "jusqua": 2023|null, "derniere": true|false, "colonnes": {"<nom_colonne>": "<champ>"}}\n' +
           "- statistiques = true si la demande veut des chiffres nationaux ou régionaux : population, économie (PIB, inflation, " +
           "commerce), santé (paludisme, mortalité, vaccination), éducation, emploi, énergie, agriculture, environnement.\n" +
           "- themes : chaque chiffre demandé, en anglais, avec les mots des indicateurs officiels " +
-          "(« total population », « GDP growth », « malaria incidence », « primary school enrollment »). 1 à 4.\n" +
+          "(« total population », « GDP growth », « malaria incidence », « primary school enrollment »). 0 à 4 ; " +
+          "vide si la demande ne porte que sur des produits agricoles.\n" +
+          "- produits : pour la production agricole ou animale d'un produit précis (FAO), son nom en anglais au singulier ou tel que " +
+          "la FAO le nomme (« cassava », « maize », « groundnuts », « plantains », « cattle », « goats », « palm oil »). Vide sinon.\n" +
+          `- mesures : pour ces produits, parmi ${Object.keys(FAO_MEASURES).join(", ")} (production en tonnes, superficie récoltée, ` +
+          "rendement, cheptel = nombre d'animaux, abattus = animaux abattus). Production par défaut.\n" +
           "- codes : les codes d'indicateurs de la Banque mondiale que tu connais avec certitude (SP.POP.TOTL, NY.GDP.MKTP.CD…), sinon vide.\n" +
           "- pays : codes ISO à deux lettres (République du Congo = CG, République démocratique du Congo = CD). « Congo » seul = CG.\n" +
           `- depuis / jusqua : années demandées (nous sommes en ${year}). null si non précisé.\n` +
@@ -518,13 +527,15 @@ async function planStats(c: CollecteRecord): Promise<StatsPlan | null> {
   const plan: StatsPlan = {
     themes: strings(data.themes).slice(0, 4),
     codes: strings(data.codes).slice(0, 4),
+    products: strings(data.produits).slice(0, 4),
+    measures: strings(data.mesures).filter((m): m is FaoMeasure => m in FAO_MEASURES),
     countries: strings(data.pays).map((p) => p.toUpperCase()).filter((p) => /^[A-Z]{2}$/.test(p)),
     from: yearOf(data.depuis),
     to: yearOf(data.jusqua),
     latestOnly: data.derniere === true,
     mapping,
   };
-  return (plan.themes.length || plan.codes.length) && plan.countries.length ? plan : null;
+  return (plan.themes.length || plan.codes.length || plan.products.length) && plan.countries.length ? plan : null;
 }
 
 function statToRow(c: CollecteRecord, plan: StatsPlan, v: StatValue): ExtractedRow {
@@ -549,7 +560,7 @@ async function collectStats(c: CollecteRecord, found: RowSet): Promise<boolean> 
   found.distinguishBy(c.columns.filter((col) => ["indicateur", "annee", "pays"].includes(plan.mapping[col.name] ?? "")).map((col) => col.name));
   try {
     const { values } = await searchStats(
-      { themes: plan.themes, codes: plan.codes, countries: plan.countries, from: plan.from, to: plan.to, latestOnly: plan.latestOnly, max: c.maxRows - found.size },
+      { themes: plan.themes, codes: plan.codes, products: plan.products, measures: plan.measures, countries: plan.countries, from: plan.from, to: plan.to, latestOnly: plan.latestOnly, max: c.maxRows - found.size },
       (m) => addLog(c.id, m),
     );
     found.add(values.map((v) => statToRow(c, plan, v)));
