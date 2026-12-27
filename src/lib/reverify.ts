@@ -62,7 +62,7 @@ async function flag(x: Entity, note: string, sourceUrl: string | null) {
   const k = schema.kbCorrections;
   const [already] = await db.select({ id: k.id }).from(k).where(and(eq(k.entityId, x.id), isNull(k.userId))).limit(1);
   if (already) return false;
-  await db.insert(k).values({ entityId: x.id, userId: null, kind: "retrait", note, sourceUrl });
+  await db.insert(k).values({ entityId: x.id, entityType: x.type, entityName: x.name, userId: null, kind: "retrait", note, sourceUrl });
   return true;
 }
 

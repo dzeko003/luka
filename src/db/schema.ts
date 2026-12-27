@@ -383,9 +383,12 @@ export const kbCorrections = pgTable(
   "kb_corrections",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    entityId: uuid("entity_id")
-      .notNull()
-      .references(() => entities.id, { onDelete: "cascade" }),
+    // Vide une fois la fiche retirée : la correction reste, avec le nom et le type de la fiche au moment de la proposition
+    entityId: uuid("entity_id").references(() => entities.id, { onDelete: "set null" }),
+    entityType: text("entity_type").$type<EntityType>().notNull(),
+    entityName: text("entity_name").notNull(),
+    // Retrait qui a fait disparaître la fiche (date, motif, auteur)
+    removedId: uuid("removed_id").references(() => kbRemoved.id, { onDelete: "set null" }),
     // Vide pour un signalement de la revérification de nuit
     userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
     kind: text("kind").notNull().default("correction"), // correction | retrait

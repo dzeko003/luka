@@ -18,7 +18,8 @@ export type AdminCorrection = {
   userEmail: string | null;
   /** Vide pour un signalement de la revérification de nuit. */
   record: { approved: number; total: number } | null;
-  entity: { name: string; city: string | null; type: string; href: string };
+  /** Lien vide une fois la fiche retirée ; `removedAt` donne alors la date du retrait, si elle est connue. */
+  entity: { name: string; city: string | null; type: string; href: string | null; removedAt: string | null };
   changes: { key: string; label: string; before: string | null; now: string | null; after: string }[];
 };
 
@@ -59,6 +60,7 @@ function Item({ c }: { c: AdminCorrection }) {
             <span className="flex items-center gap-2">
               <span className="truncate font-medium">{c.entity.name}</span>
               {c.kind === "retrait" ? <Badge tone="danger">Demande de retrait</Badge> : <Badge>{c.changes.length} champ(s)</Badge>}
+              {!c.entity.href && <Badge tone="neutral">Fiche retirée</Badge>}
             </span>
             <span className="block truncate text-[12px] text-muted">
               {c.entity.type}
@@ -71,9 +73,15 @@ function Item({ c }: { c: AdminCorrection }) {
         </summary>
 
         <div className="space-y-3 border-t border-border bg-bg/50 px-4 py-4 pl-10 text-[13px]">
-          <Link href={c.entity.href} target="_blank" className="inline-flex items-center gap-1 text-[12.5px] underline underline-offset-2">
-            Voir la fiche publique <ExternalLink className="size-3" />
-          </Link>
+          {c.entity.href ? (
+            <Link href={c.entity.href} target="_blank" className="inline-flex items-center gap-1 text-[12.5px] underline underline-offset-2">
+              Voir la fiche publique <ExternalLink className="size-3" />
+            </Link>
+          ) : (
+            <p className="text-[12.5px] text-muted">
+              Fiche retirée de la base{c.entity.removedAt ? ` le ${dateTime.format(new Date(c.entity.removedAt))}` : ""}.
+            </p>
+          )}
 
           {c.kind === "correction" && (
             <div className="overflow-x-auto rounded-md border border-border">

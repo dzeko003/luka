@@ -24,7 +24,7 @@ export async function POST(req: Request, { params }: Ctx) {
   const [k] = await db.select().from(c).where(eq(c.id, id));
   if (!k) return jsonError("Correction introuvable", 404);
   if (k.status !== "pending") return jsonError("Cette correction a déjà été traitée");
-  const [x] = await db.select().from(schema.entities).where(eq(schema.entities.id, k.entityId));
+  const [x] = k.entityId ? await db.select().from(schema.entities).where(eq(schema.entities.id, k.entityId)) : [];
   if (!x) return jsonError("La fiche n'existe plus", 404);
 
   // Réservée avant d'être appliquée : deux clics ne l'appliquent pas deux fois

@@ -47,6 +47,6 @@ export async function POST(req: Request, { params }: Ctx) {
     if (!Object.keys(changes).length) return jsonError("Aucune valeur n'a changé");
   }
 
-  await db.insert(schema.kbCorrections).values({ entityId: x.id, userId: user.id, kind, changes, note: note || null, sourceUrl: sourceUrl || null });
+  await db.insert(schema.kbCorrections).values({ entityId: x.id, entityType: x.type, entityName: x.name, userId: user.id, kind, changes, note: note || null, sourceUrl: sourceUrl || null });
   return Response.json({ ok: true }, { status: 201 });
 }
