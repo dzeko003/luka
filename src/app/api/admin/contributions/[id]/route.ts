@@ -39,6 +39,7 @@ export async function POST(req: Request, { params }: Ctx) {
   const { added, updated } = await upsertEntities(
     c.rows.map((r) => ({ fields: r, city: c.city, category: c.category })),
     "contribution",
+    `contribution:${id}`,
   );
   await db.update(schema.contributions).set({ added, updated }).where(eq(schema.contributions.id, id));
   await notify(c.userId, {

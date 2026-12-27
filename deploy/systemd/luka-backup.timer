@@ -1,0 +1,10 @@
+[Unit]
+Description=Sauvegarde nocturne de la base Luka hors du serveur
+
+[Timer]
+# Avant celle de Teka (1 h UTC) et avant la revérification de la base commune (1 h à 5 h UTC)
+OnCalendar=*-*-* 00:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
