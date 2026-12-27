@@ -63,13 +63,16 @@ const STALE_MS = 180 * 86_400_000;
 
 export type KbRecord = { fields: Partial<Record<string, string | number>>; city: string; category?: string | null; url?: string | null };
 
-/** Fusionne des valeurs reçues dans une fiche : confirme une valeur retrouvée, remplace une valeur peu sûre ou ancienne. */
-function mergeFields(old: Record<string, KbValue>, incoming: Record<string, KbValue>, now: string) {
+/**
+ * Fusionne des valeurs reçues dans une fiche : confirme une valeur retrouvée, remplace une valeur peu sûre ou ancienne.
+ * Une origine qui a déjà confirmé la fiche (`count` faux) la date d'aujourd'hui sans compter une confirmation de plus.
+ */
+function mergeFields(old: Record<string, KbValue>, incoming: Record<string, KbValue>, now: string, count = true) {
   const fields = { ...old };
   for (const [f, val] of Object.entries(incoming)) {
     const cur = fields[f];
     if (!cur) fields[f] = val;
-    else if (sameValue(cur.v, val.v)) fields[f] = { ...cur, n: cur.n + 1, at: now };
+    else if (sameValue(cur.v, val.v)) fields[f] = { ...cur, n: count ? cur.n + 1 : cur.n, at: now };
     else if (cur.n <= 1 || Date.now() - Date.parse(cur.at) > STALE_MS) fields[f] = val;
   }
   return fields;
@@ -91,11 +94,19 @@ export function recheckFields(old: Record<string, KbValue>, incoming: Record<str
   return fields;
 }
 
+/** Note qu'une origine a vu la fiche ; vrai si c'est la première fois (elle compte alors comme une confirmation). */
+async function firstSighting(entityId: string, origin: string) {
+  const s = schema.kbSightings;
+  const [seen] = await db.insert(s).values({ entityId, origin }).onConflictDoNothing().returning({ id: s.entityId });
+  return !!seen;
+}
+
 /**
  * Ajoute ou complète des lieux. Une valeur retrouvée est confirmée une fois de plus ; une valeur
  * différente remplace l'ancienne seulement si celle-ci n'a été vue qu'une fois ou est ancienne.
+ * `origin` (« collecte:<id> », « contribution:<id> ») ne confirme une fiche qu'une seule fois.
  */
-export async function upsertEntities(records: KbRecord[], src: string): Promise<{ added: number; updated: number }> {
+export async function upsertEntities(records: KbRecord[], src: string, origin: string): Promise<{ added: number; updated: number }> {
   let added = 0;
   let updated = 0;
   const now = new Date().toISOString();
@@ -130,15 +141,17 @@ export async function upsertEntities(records: KbRecord[], src: string): Promise<
           .onConflictDoNothing()
           .returning();
         if (created) {
+          await firstSighting(created.id, origin);
           byKey.set(key, created);
           added++;
         }
         continue;
       }
-      const fields = mergeFields(old.fields, incoming, now);
+      const count = await firstSighting(old.id, origin);
+      const fields = mergeFields(old.fields, incoming, now, count);
       const [saved] = await db
         .update(schema.entities)
-        .set({ fields, confirmations: old.confirmations + 1, verifiedAt: new Date(), category: old.category ?? categoryLabel(r.category ?? (incoming.categorie?.v as string | undefined)), updatedAt: new Date() })
+        .set({ fields, confirmations: old.confirmations + (count ? 1 : 0), verifiedAt: new Date(), category: old.category ?? categoryLabel(r.category ?? (incoming.categorie?.v as string | undefined)), updatedAt: new Date() })
         .where(eq(schema.entities.id, old.id))
         .returning();
       byKey.set(key, saved);
@@ -186,7 +199,7 @@ export async function ingestValidatedRows(collecteId: string, rowIds?: string[])
     }
     return { fields, city: city ?? "", category, url: r.sourceUrl };
   });
-  return upsertEntities(records, "collecte");
+  return upsertEntities(records, "collecte", `collecte:${collecteId}`);
 }
 
 /**
@@ -388,8 +401,9 @@ export type EntityInput = {
 /**
  * Ajoute ou complète une fiche de n'importe quel type et renvoie son identifiant (null si elle est invalide).
  * Les champs hors de la liste de son type sont ignorés : une personne ne reçoit jamais de coordonnées.
+ * Une source ouverte (OpenAlex, Wikidata) est sa propre origine : la retrouver là-bas ne compte qu'une fois.
  */
-export async function upsertEntity(input: EntityInput, src: string): Promise<string | null> {
+export async function upsertEntity(input: EntityInput, src: string, origin = src): Promise<string | null> {
   const name = input.name.trim().replace(/\s+/g, " ").slice(0, 300);
   const city = input.city?.trim() ? cityName(input.city) : null;
   if (name.length < 2 || (input.type === "lieu" && !city)) return null;
@@ -413,13 +427,17 @@ export async function upsertEntity(input: EntityInput, src: string): Promise<str
       .values({ type: input.type, key, name, city, category: input.category ?? null, fields: incoming })
       .onConflictDoNothing()
       .returning({ id: e.id });
-    if (created) return created.id;
+    if (created) {
+      await firstSighting(created.id, origin);
+      return created.id;
+    }
     // Créée entre-temps par une autre exécution : on la complète
-    return upsertEntity(input, src);
+    return upsertEntity(input, src, origin);
   }
+  const count = await firstSighting(old.id, origin);
   await db
     .update(e)
-    .set({ fields: mergeFields(old.fields, incoming, now), confirmations: old.confirmations + 1, verifiedAt: new Date(), category: old.category ?? input.category ?? null, city: old.city ?? city, updatedAt: new Date() })
+    .set({ fields: mergeFields(old.fields, incoming, now, count), confirmations: old.confirmations + (count ? 1 : 0), verifiedAt: new Date(), category: old.category ?? input.category ?? null, city: old.city ?? city, updatedAt: new Date() })
     .where(eq(e.id, old.id));
   return old.id;
 }

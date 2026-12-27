@@ -4,6 +4,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   real,
   text,
   timestamp,
@@ -300,7 +301,7 @@ export const entities = pgTable(
     city: text("city"), // obligatoire pour un lieu, facultative ailleurs
     category: text("category"), // catégorie d'un lieu, discipline d'une publication…
     fields: jsonb("fields").$type<Record<string, KbValue>>().notNull().default({}),
-    confirmations: integer("confirmations").notNull().default(1), // nombre de collectes ou contributions qui l'ont confirmé
+    confirmations: integer("confirmations").notNull().default(1), // nombre d'origines distinctes qui l'ont confirmée (voir kb_sightings)
     // Dernière fois que la fiche a été retrouvée (collecte, contribution, correction, revérification à sa source)
     verifiedAt: timestamp("verified_at").notNull().defaultNow(),
     // Dernière revérification de nuit tentée, qu'elle ait abouti ou non
@@ -309,6 +310,23 @@ export const entities = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [uniqueIndex("kb_type_key_idx").on(t.type, t.key), index("kb_type_city_idx").on(t.type, t.city), index("kb_checked_idx").on(t.checkedAt)],
+);
+
+/**
+ * Origines qui ont déjà confirmé une fiche (« collecte:<id> », « contribution:<id> », « openalex »…).
+ * Une même origine ne compte qu'une fois : revalider une ligne, réactiver le partage ou retrouver
+ * la fiche à la même source ne gonfle pas le nombre de confirmations.
+ */
+export const kbSightings = pgTable(
+  "kb_sightings",
+  {
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => entities.id, { onDelete: "cascade" }),
+    origin: text("origin").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.entityId, t.origin] })],
 );
 
 /** Liens entre fiches : une personne est l'auteur d'une publication, membre d'une organisation… */
