@@ -2,6 +2,7 @@ import { and, count, eq, gte, ne } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { KbValue } from "@/db/schema";
 import { ENTITY_FIELDS, type EntityType, entityKey, fieldLabel, isExtraKey } from "./kb-fields";
+import { notify } from "./notifications";
 
 /**
  * Corrections de la communauté sur les fiches publiques. Un utilisateur connecté propose de nouvelles valeurs ou un
@@ -50,10 +51,29 @@ export async function correctionQuota(userId: string) {
   return null;
 }
 
-/** Retire une fiche et garde sa clé, pour qu'aucune collecte ni source ne la recrée. */
+/**
+ * Retire une fiche et garde sa clé, pour qu'aucune collecte ni source ne la recrée. Ses corrections restent, reliées
+ * au retrait ; celles encore à examiner sont closes et leurs auteurs prévenus.
+ */
 export async function removeEntity(x: Pick<Entity, "id" | "type" | "key" | "name">, reason: string | null, by: string | null) {
-  await db.insert(schema.kbRemoved).values({ type: x.type, key: x.key, name: x.name, reason, removedBy: by }).onConflictDoNothing();
-  await db.delete(schema.entities).where(eq(schema.entities.id, x.id));
+  const r = schema.kbRemoved;
+  const c = schema.kbCorrections;
+  const closed = await db.transaction(async (tx) => {
+    const [created] = await tx.insert(r).values({ type: x.type, key: x.key, name: x.name, reason, removedBy: by }).onConflictDoNothing().returning({ id: r.id });
+    // Déjà retirée sous cette clé (fiche recréée à la main) : le premier retrait reste la référence
+    const removedId = created?.id ?? (await tx.select({ id: r.id }).from(r).where(and(eq(r.type, x.type), eq(r.key, x.key))))[0].id;
+    await tx.update(c).set({ removedId }).where(eq(c.entityId, x.id));
+    const open = await tx
+      .update(c)
+      .set({ status: "rejected", reviewNote: "Fiche retirée de la base", reviewedBy: by, reviewedAt: new Date() })
+      .where(and(eq(c.entityId, x.id), eq(c.status, "pending")))
+      .returning({ userId: c.userId });
+    await tx.delete(schema.entities).where(eq(schema.entities.id, x.id));
+    return open;
+  });
+  for (const userId of new Set(closed.map((k) => k.userId))) {
+    if (userId) await notify(userId, { title: `Proposition close : ${x.name}`, body: "Cette fiche a été retirée de la base Luka." });
+  }
 }
 
 /** Applique une correction acceptée à la fiche. Lève une erreur si le nouveau nom est déjà pris par une autre fiche. */
