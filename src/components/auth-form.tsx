@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { DEFAULT_NEXT, nextQuery } from "@/lib/suite";
 import { captchaErrorMessage, Turnstile, turnstileSiteKey } from "./turnstile";
 
 const input =
@@ -41,7 +42,7 @@ export function AuthForm({
   mode,
   googleEnabled,
   defaultEmail,
-  next = "/tableau-de-bord",
+  next = DEFAULT_NEXT,
   authError,
   notice,
 }: {
@@ -62,14 +63,14 @@ export function AuthForm({
   const [cooldown, setCooldown] = useState(0);
   const [resent, setResent] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
-  const safeNext = next.startsWith("/") && !next.startsWith("//") ? next : "/tableau-de-bord";
+  const safeNext = next.startsWith("/") && !next.startsWith("//") ? next : DEFAULT_NEXT;
   const [loading, setLoading] = useState(false);
   const [captcha, setCaptcha] = useState<string | null>(null);
   const [captchaReset, setCaptchaReset] = useState(0);
   const [showPassword, setShowPassword] = useState(false);
   const isSignUp = mode === "inscription";
-  // Garde la demande tapée sur l'accueil quand on passe d'un écran à l'autre
-  const keptQuery = next.startsWith("/collectes/nouvelle?") ? next.slice("/collectes/nouvelle".length) : "";
+  // Garde la demande tapée sur l'accueil, ou la page d'où l'on vient, quand on passe d'un écran à l'autre
+  const keptQuery = nextQuery(safeNext);
   const switchHref = `${isSignUp ? "/connexion" : "/inscription"}${keptQuery}`;
   // Après le clic sur le lien d'activation : connexion automatique, puis la page de connexion renvoie vers la suite
   const verifyCallback = `/connexion${keptQuery}`;
