@@ -1,5 +1,5 @@
 {
-  "id": "b725773e-9bef-42fd-9c7a-9c0ba9e17242",
+  "id": "179f2272-56ea-4649-a04f-0882cdf96aba",
   "prevId": "86a324b1-28a1-480c-9033-ee8304e70823",
   "version": "7",
   "dialect": "postgresql",
@@ -933,25 +933,7 @@
           "name": "entity_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": false
-        },
-        "entity_type": {
-          "name": "entity_type",
-          "type": "text",
-          "primaryKey": false,
           "notNull": true
-        },
-        "entity_name": {
-          "name": "entity_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "removed_id": {
-          "name": "removed_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         },
         "user_id": {
           "name": "user_id",
@@ -1073,20 +1055,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "kb_corrections_removed_id_kb_removed_id_fk": {
-          "name": "kb_corrections_removed_id_kb_removed_id_fk",
-          "tableFrom": "kb_corrections",
-          "tableTo": "kb_removed",
-          "columnsFrom": [
-            "removed_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "kb_corrections_user_id_user_id_fk": {
@@ -1210,6 +1179,60 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.kb_sightings": {
+      "name": "kb_sightings",
+      "schema": "",
+      "columns": {
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "origin": {
+          "name": "origin",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "kb_sightings_entity_id_kb_entities_id_fk": {
+          "name": "kb_sightings_entity_id_kb_entities_id_fk",
+          "tableFrom": "kb_sightings",
+          "tableTo": "kb_entities",
+          "columnsFrom": [
+            "entity_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "kb_sightings_entity_id_origin_pk": {
+          "name": "kb_sightings_entity_id_origin_pk",
+          "columns": [
+            "entity_id",
+            "origin"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
