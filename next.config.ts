@@ -11,6 +11,10 @@ const nextConfig: NextConfig = {
     "/api/auth/*": ["./node_modules/geoip-country/data/*.dat"],
   },
   partialPrefetching: true,
+  // L'ancienne liste des jeux de données : le catalogue est désormais la page Explorer
+  async redirects() {
+    return [{ source: "/explorer/jeux-de-donnees", destination: "/explorer", permanent: true }];
+  },
   experimental: {
     instantInsights: {
       // La validation automatique de chaque page, en développement, rechargeait en boucle les pages

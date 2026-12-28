@@ -52,7 +52,7 @@ export async function POST(req: Request, { params }: Ctx) {
     await notify(k.userId, {
     title: k.kind === "retrait" ? `Fiche retirée : ${x.name}` : `Merci ! Correction acceptée : ${x.name}`,
     body: k.kind === "retrait" ? "Ta demande de retrait a été acceptée." : "La fiche publique est à jour.",
-    href: k.kind === "retrait" ? "/explorer" : undefined,
+    href: k.kind === "retrait" ? "/explorer/fiches" : undefined,
   });
   return Response.json({ status: "approved" });
 }

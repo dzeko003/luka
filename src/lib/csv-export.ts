@@ -12,7 +12,8 @@ export const csvCell = (v: unknown) => {
 };
 
 /** Nom de fichier tiré d'un titre (« Pharmacies de Brazzaville » → pharmacies-de-brazzaville). */
-export const fileSlug = (title: string) => title.normalize("NFD").replace(/[^\w]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "collecte";
+export const fileSlug = (title: string) =>
+  title.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "collecte";
 
 /** Colonne ajoutée après celles de la collecte : libellé en CSV, clé en JSON, et sa valeur pour une ligne. */
 export type ExtraColumn = { label: string; key: string; value: (r: Row) => unknown };

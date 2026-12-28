@@ -33,7 +33,7 @@ function Header() {
 
 function Footer() {
   const cols = [
-    { t: "Produit", l: [["Explorer la base", "/explorer"], ["Démo", "/#demo"], ["Comment ça marche", "/#fonctionnement"], ["Tarifs", "/#formules"], ["Questions", "/#faq"]] },
+    { t: "Produit", l: [["Jeux de données", "/explorer"], ["Démo", "/#demo"], ["Comment ça marche", "/#fonctionnement"], ["Tarifs", "/#formules"], ["Questions", "/#faq"]] },
     { t: "Compte", l: [["Connexion", "/connexion"], ["Créer un compte", "/inscription"]] },
     { t: "Légal", l: [["Conditions d'utilisation", "/conditions-utilisation"], ["Confidentialité", "/confidentialite"]] },
   ];

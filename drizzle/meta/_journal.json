@@ -127,6 +127,13 @@
       "when": 1798463688793,
       "tag": "0017_jeux_de_donnees",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798470529335,
+      "tag": "0018_catalogue_jeux",
+      "breakpoints": true
     }
   ]
 }

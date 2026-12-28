@@ -336,6 +336,9 @@ export const kbSightings = pgTable(
 export const publicDatasets = pgTable("public_datasets", {
   position: integer("position").primaryKey(), // numéro de la demande dans la liste, à partir de 1
   request: text("request").notNull(),
+  theme: text("theme"), // thème du catalogue (THEMES dans demandes-publiques.ts)
+  description: text("description"), // présentation affichée dans Explorer, écrite automatiquement puis modifiable
+  downloads: integer("downloads").notNull().default(0),
   collecteId: uuid("collecte_id").references(() => collectes.id, { onDelete: "set null" }),
   launchedAt: timestamp("launched_at"),
   triedAt: timestamp("tried_at"), // dernier essai de lancement (un échec est retenté une heure plus tard)
