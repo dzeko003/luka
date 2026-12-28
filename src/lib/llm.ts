@@ -96,15 +96,18 @@ export async function chatJson<T = unknown>(
   if (!llmProviders.length) {
     throw new LlmError("LLM_API_KEY manquante : configure un fournisseur d'IA dans .env.local");
   }
-  const maxTokens = opts.maxTokens ?? 2048;
+  let maxTokens = opts.maxTokens ?? 2048;
   const needed = estimateTokens(messages, maxTokens);
   let lastErr: LlmError | undefined;
   const maxAttempts = llmProviders.length * 3 + 3;
+  // Fournisseurs pour qui cette demande est trop longue, même avec une réponse raccourcie
+  const tooLong = new Set<string>();
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     // Le premier fournisseur disponible dans l'ordre ; sinon celui qui se libère le plus tôt, s'il vaut l'attente
     const now = Date.now();
-    const ranked = llmProviders.map((p) => ({ p, at: readyAt(p, needed, now) }));
+    const ranked = llmProviders.filter((p) => !tooLong.has(p.name)).map((p) => ({ p, at: readyAt(p, needed, now) }));
+    if (!ranked.length) break;
     const pick = ranked.find((r) => r.at <= now) ?? [...ranked].sort((a, b) => a.at - b.at)[0];
     const wait = pick.at - now;
     if (wait > MAX_WAIT_MS) break;
@@ -140,6 +143,17 @@ export async function chatJson<T = unknown>(
       const daily = ms > MAX_WAIT_MS;
       lastErr = new LlmError(`Fournisseur IA saturé (${res.status})${daily ? " : limite journalière atteinte" : ""}`, res.status);
       setAside(p, ms, daily ? "limite journalière" : `saturé (${res.status})`);
+      continue;
+    }
+    if (res.status === 413) {
+      // Demande trop longue pour la limite par minute (offre gratuite de Groq : 8 000 tokens, réponse réservée
+      // comprise). Le fournisseur n'est pas en panne : on réserve moins de place à la réponse, sinon on passe.
+      const text = await res.text().catch(() => "");
+      const m = text.match(/Limit (\d+), Requested (\d+)/);
+      const shorter = m ? maxTokens - (Number(m[2]) - Number(m[1])) - 300 : 0;
+      lastErr = new LlmError("Demande trop longue pour le fournisseur IA", 413);
+      if (shorter >= 1000 && shorter < maxTokens) maxTokens = shorter;
+      else tooLong.add(p.name);
       continue;
     }
     if (!res.ok) {
