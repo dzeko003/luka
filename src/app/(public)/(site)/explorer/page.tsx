@@ -1,15 +1,15 @@
-import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { ArrowRight, Search } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { DatasetList } from "@/components/dataset-list";
-import { ficheHref, OSM_ATTRIBUTION, PAGE_SIZE, searchFiches, typeLabel } from "@/lib/fiches";
-import { countPublishedDatasets, publishedDatasets } from "@/lib/jeux";
-import { ENTITY_LABELS, ENTITY_TYPES, type EntityType, isEntityType } from "@/lib/kb-fields";
+import { DatasetLicence, DatasetList } from "@/components/dataset-list";
+import { isTheme, THEMES, type Theme } from "@/lib/demandes-publiques";
+import { searchFiches } from "@/lib/fiches";
+import { type CatalogSort, publishedDatasets, publishedThemes } from "@/lib/jeux";
 
 export const metadata: Metadata = {
-  title: "Explorer la base Luka",
+  title: "Jeux de données sur le Congo",
   description:
-    "Lieux, organisations, chercheurs et publications du Congo, réunis par Luka à partir de sources ouvertes et de contributions vérifiées. Consultation libre, sans compte.",
+    "Jeux de données ouverts sur le Congo-Brazzaville : santé, commerce, éducation, finance, institutions, recherche et statistiques. Téléchargement libre en CSV, sans compte.",
   alternates: { canonical: "/explorer" },
 };
 
@@ -18,23 +18,23 @@ const int = (n: number) => n.toLocaleString("fr-FR");
 export default async function Page({ searchParams }: PageProps<"/explorer">) {
   const sp = await searchParams;
   const q = typeof sp.q === "string" ? sp.q.trim().slice(0, 100) : "";
-  const type = isEntityType(sp.type) ? sp.type : undefined;
-  const city = typeof sp.ville === "string" ? sp.ville.trim().slice(0, 80) : "";
-  const page = Number(typeof sp.page === "string" ? sp.page : 1) || 1;
-  const [{ rows, total, counts, cities }, datasets, datasetCount] = await Promise.all([
-    searchFiches({ q, type, city: city || undefined, page }),
-    // Les jeux de données à télécharger ne s'affichent que sur la première page, sans recherche en cours
-    !q && !type && !city && page === 1 ? publishedDatasets(5) : Promise.resolve([]),
-    countPublishedDatasets(),
+  const theme: Theme | undefined = isTheme(sp.theme) ? sp.theme : undefined;
+  const sort: CatalogSort = sp.tri === "telecharges" ? "telecharges" : "recents";
+  const [list, themes, all, fiches] = await Promise.all([
+    publishedDatasets({ q, theme, sort }),
+    publishedThemes(),
+    publishedDatasets(),
+    searchFiches({ page: 1 }),
   ]);
-  const all = Object.values(counts).reduce((n, v) => n + (v ?? 0), 0);
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const ficheCount = Object.values(fiches.counts).reduce((n, v) => n + (v ?? 0), 0);
+  const totalRows = all.reduce((n, x) => n + x.rows, 0);
+  const totalDownloads = all.reduce((n, x) => n + x.downloads, 0);
 
-  // Adresse de la page avec un paramètre changé (les autres sont gardés)
-  const href = (change: Record<string, string | number | undefined>) => {
+  // Adresse du catalogue avec un paramètre changé (les autres sont gardés)
+  const href = (change: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
-    const next = { q, type, ville: city, page: undefined as number | undefined, ...change };
-    for (const [k, v] of Object.entries(next)) if (v !== undefined && v !== "" && !(k === "page" && v === 1)) p.set(k, String(v));
+    const next = { q, theme, tri: sort === "recents" ? undefined : sort, ...change };
+    for (const [k, v] of Object.entries(next)) if (v) p.set(k, v);
     const s = p.toString();
     return s ? `/explorer?${s}` : "/explorer";
   };
@@ -42,35 +42,34 @@ export default async function Page({ searchParams }: PageProps<"/explorer">) {
   return (
     <div className="border-b border-(--line)">
       <div className="mx-auto max-w-[1330px] border-x border-(--line) px-5 py-12 sm:px-10 sm:py-16 lg:px-14">
-        <p className="text-[13px] font-semibold tracking-wide text-(--violet) uppercase">Base commune · accès libre</p>
-        <h1 className="mt-3 max-w-[760px] text-[32px] leading-tight font-semibold tracking-tight sm:text-[44px]">Explorer la base Luka</h1>
-        <p className="mt-4 max-w-[680px] text-[16px] leading-relaxed text-(--grey)">
-          {int(all)} fiches sur des lieux, organisations, chercheurs et publications, réunies à partir de sources ouvertes (OpenStreetMap,
-          OpenAlex, Wikidata) et de contributions vérifiées. Chaque fiche indique ses sources.
-        </p>
-
-        {datasets.length > 0 && (
-          <section className="mt-10" aria-labelledby="jeux">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 id="jeux" className="text-[20px] font-semibold">
-                Jeux de données à télécharger
-              </h2>
-              {datasetCount > datasets.length && (
-                <Link href="/explorer/jeux-de-donnees" className="text-[14px] text-(--violet) hover:underline">
-                  Voir les {int(datasetCount)} jeux de données
-                </Link>
-              )}
+        <section className="rounded-2xl border border-(--line) bg-white px-6 py-8 sm:px-10 sm:py-10">
+          <p className="text-[13px] font-semibold tracking-wide text-(--violet) uppercase">Données ouvertes · Congo</p>
+          <h1 className="mt-3 max-w-[760px] text-[32px] leading-tight font-semibold tracking-tight sm:text-[44px]">Jeux de données</h1>
+          <p className="mt-4 max-w-[680px] text-[16px] leading-relaxed text-(--grey)">
+            Des listes prêtes à l&apos;emploi sur le Congo-Brazzaville, réunies par Luka à partir de sources ouvertes et relues par
+            l&apos;équipe. Téléchargement libre en CSV, sans compte.
+          </p>
+          <dl className="mt-6 flex flex-wrap gap-x-8 gap-y-2 text-[14px]">
+            <div className="flex gap-1.5">
+              <dt className="text-(--grey)">Jeux de données</dt>
+              <dd className="font-semibold">{int(all.length)}</dd>
             </div>
-            <p className="mt-1 mb-3 text-[14px] text-(--grey)">Des listes prêtes à l&apos;emploi, relues par l&apos;équipe, à ouvrir dans Excel.</p>
-            <DatasetList list={datasets} />
-          </section>
-        )}
+            <div className="flex gap-1.5">
+              <dt className="text-(--grey)">Lignes</dt>
+              <dd className="font-semibold">{int(totalRows)}</dd>
+            </div>
+            <div className="flex gap-1.5">
+              <dt className="text-(--grey)">Téléchargements</dt>
+              <dd className="font-semibold">{int(totalDownloads)}</dd>
+            </div>
+          </dl>
+        </section>
 
-        <form action="/explorer" className="mt-8 flex max-w-[760px] gap-2" role="search">
-          {type && <input type="hidden" name="type" value={type} />}
-          {city && <input type="hidden" name="ville" value={city} />}
+        <form action="/explorer" className="mt-10 flex max-w-[760px] gap-2" role="search">
+          {theme && <input type="hidden" name="theme" value={theme} />}
+          {sort !== "recents" && <input type="hidden" name="tri" value={sort} />}
           <label className="sr-only" htmlFor="q">
-            Rechercher
+            Rechercher un jeu de données
           </label>
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-(--grey)" aria-hidden />
@@ -78,7 +77,7 @@ export default async function Page({ searchParams }: PageProps<"/explorer">) {
               id="q"
               name="q"
               defaultValue={q}
-              placeholder="Une pharmacie, une université, un chercheur, un sujet…"
+              placeholder={`Chercher parmi ${int(all.length)} jeux de données : pharmacies, banques, manioc…`}
               className="h-12 w-full rounded-xl border border-[#e3e3e8] bg-white pr-4 pl-11 text-[15px] outline-none focus:border-(--violet)"
             />
           </div>
@@ -87,93 +86,66 @@ export default async function Page({ searchParams }: PageProps<"/explorer">) {
           </button>
         </form>
 
-        <nav className="mt-6 flex flex-wrap gap-2 text-[14px]" aria-label="Types de fiches">
-          <Chip href={href({ type: undefined })} active={!type}>
-            Tout · {int(all)}
+        <nav className="mt-6 flex flex-wrap gap-2 text-[14px]" aria-label="Thèmes">
+          <Chip href={href({ theme: undefined })} active={!theme}>
+            Tous · {int(all.length)}
           </Chip>
-          {ENTITY_TYPES.filter((t) => counts[t]).map((t) => (
-            <Chip key={t} href={href({ type: t })} active={type === t}>
-              {ENTITY_LABELS[t].many} · {int(counts[t] ?? 0)}
-            </Chip>
-          ))}
-        </nav>
-        {cities.length > 0 && (
-          <nav className="mt-3 flex flex-wrap items-center gap-2 text-[13px]" aria-label="Villes">
-            <span className="text-(--grey)">Villes :</span>
-            {city && (
-              <Chip href={href({ ville: undefined })} active={false}>
-                Toutes
-              </Chip>
-            )}
-            {cities.map((c) => (
-              <Chip key={c.city} href={href({ ville: c.city })} active={city.toLowerCase() === c.city.toLowerCase()}>
-                {c.city} · {int(c.n)}
+          {(Object.keys(THEMES) as Theme[])
+            .filter((t) => themes.get(t))
+            .map((t) => (
+              <Chip key={t} href={href({ theme: t })} active={theme === t}>
+                {THEMES[t]} · {int(themes.get(t) ?? 0)}
               </Chip>
             ))}
+        </nav>
+
+        <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-[15px] font-medium">
+            {list.length === 0 ? "Aucun jeu de données ne correspond." : `${int(list.length)} jeu${list.length > 1 ? "x" : ""} de données`}
+            {q ? ` pour « ${q} »` : ""}
+          </p>
+          <nav className="flex gap-1 text-[14px]" aria-label="Trier">
+            <Chip href={href({ tri: undefined })} active={sort === "recents"}>
+              Les plus récents
+            </Chip>
+            <Chip href={href({ tri: "telecharges" })} active={sort === "telecharges"}>
+              Les plus téléchargés
+            </Chip>
           </nav>
-        )}
+        </div>
+        <div className="mt-3">
+          {list.length > 0 ? (
+            <DatasetList list={list} />
+          ) : (
+            <p className="border-y border-(--line) py-10 text-center text-[15px] text-(--grey)">
+              {all.length === 0 ? "Les premiers jeux de données arrivent bientôt." : "Essaie un autre mot, ou un autre thème."}
+            </p>
+          )}
+        </div>
 
-        <p className="mt-8 text-[14px] text-(--grey)">
-          {total === 0 ? "Aucune fiche ne correspond." : `${int(total)} fiche${total > 1 ? "s" : ""}${q ? ` pour « ${q} »` : ""}`}
-        </p>
-        <ul className="mt-3 divide-y divide-(--line) border-y border-(--line)">
-          {rows.map((r) => (
-            <li key={r.id}>
-              <Link href={ficheHref(r)} className="flex flex-col gap-1 py-4 hover:bg-white sm:flex-row sm:items-center sm:justify-between sm:px-3">
-                <span>
-                  <span className="text-[16px] font-medium">{r.name}</span>
-                  <span className="mt-0.5 block text-[14px] text-(--grey)">{[r.category, r.city].filter(Boolean).join(" · ")}</span>
-                </span>
-                <span className="shrink-0 text-[13px] text-(--grey)">{typeLabel(r.type as EntityType)}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-
-        {pages > 1 && (
-          <nav className="mt-6 flex items-center justify-between text-[14px]" aria-label="Pages">
-            {page > 1 ? (
-              <Link href={href({ page: page - 1 })} className="inline-flex items-center gap-1 hover:text-(--violet)">
-                <ChevronLeft className="size-4" aria-hidden /> Précédente
-              </Link>
-            ) : (
-              <span />
-            )}
-            <span className="text-(--grey)">
-              Page {page} sur {int(pages)}
+        <Link
+          href="/explorer/fiches"
+          className="mt-10 flex max-w-[760px] items-center justify-between gap-4 rounded-xl border border-(--line) bg-white px-5 py-4 hover:border-(--ink)"
+        >
+          <span>
+            <span className="block text-[15px] font-medium">Parcourir les fiches une par une</span>
+            <span className="mt-0.5 block text-[14px] text-(--grey)">
+              {ficheCount ? `${int(ficheCount)} lieux` : "Lieux"}, organisations, chercheurs et publications de la base commune, avec leurs sources.
             </span>
-            {page < pages ? (
-              <Link href={href({ page: page + 1 })} className="inline-flex items-center gap-1 hover:text-(--violet)">
-                Suivante <ChevronRight className="size-4" aria-hidden />
-              </Link>
-            ) : (
-              <span />
-            )}
-          </nav>
-        )}
+          </span>
+          <ArrowRight className="size-5 shrink-0 text-(--grey)" aria-hidden />
+        </Link>
 
         <p className="mt-10 max-w-[680px] text-[14px] leading-relaxed text-(--grey)">
-          Il manque quelque chose ?{" "}
+          Il te faut une autre liste ?{" "}
           <Link href="/inscription" className="text-(--violet) hover:underline">
             Crée un compte gratuit
           </Link>{" "}
-          pour lancer une collecte : ce que tu valides enrichit la base pour tout le monde.
+          et lance ta propre collecte.
         </p>
-        <p className="mt-6 max-w-[680px] border-t border-(--line) pt-4 text-[13px] leading-relaxed text-(--grey)">
-          Sources ouvertes :{" "}
-          <a href={OSM_ATTRIBUTION.href} target="_blank" rel="noopener" className="text-(--violet) hover:underline">
-            {OSM_ATTRIBUTION.text}
-          </a>{" "}
-          (licence ODbL),{" "}
-          <a href="https://www.wikidata.org" target="_blank" rel="noopener" className="text-(--violet) hover:underline">
-            Wikidata
-          </a>{" "}
-          (CC0) et{" "}
-          <a href="https://openalex.org" target="_blank" rel="noopener" className="text-(--violet) hover:underline">
-            OpenAlex
-          </a>{" "}
-          (CC0). Chaque fiche indique ses propres sources.
-        </p>
+        <div className="mt-6 border-t border-(--line) pt-4">
+          <DatasetLicence />
+        </div>
       </div>
     </div>
   );

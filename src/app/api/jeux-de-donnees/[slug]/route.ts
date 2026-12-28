@@ -1,6 +1,6 @@
 import { jsonError } from "@/lib/api";
 import { fileSlug, rowsExport } from "@/lib/csv-export";
-import { publishedDataset } from "@/lib/jeux";
+import { countDownload, publishedDataset } from "@/lib/jeux";
 import { rowsWhere } from "@/lib/rows-query";
 
 type Ctx = { params: Promise<{ slug: string }> };
@@ -12,6 +12,7 @@ export async function GET(req: Request, { params }: Ctx) {
   const x = await publishedDataset(slug);
   if (!x) return jsonError("Jeu de données introuvable", 404);
   const format = new URL(req.url).searchParams.get("format") === "json" ? "json" : "csv";
+  countDownload(slug);
   return rowsExport({
     where: rowsWhere(x.collecte.id, { status: null, excludeRejected: true }),
     columns: x.collecte.columns,

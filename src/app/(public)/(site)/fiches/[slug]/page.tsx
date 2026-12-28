@@ -96,8 +96,8 @@ export default async function Page({ params }: PageProps<"/fiches/[slug]">) {
     <div className="border-b border-(--line)">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd(f)).replace(/</g, "\\u003c") }} />
       <div className="mx-auto max-w-[1330px] border-x border-(--line) px-5 py-10 sm:px-10 sm:py-14 lg:px-14">
-        <Link href="/explorer" className="inline-flex items-center gap-1 text-[14px] text-(--grey) hover:text-(--violet)">
-          <ArrowLeft className="size-4" aria-hidden /> Explorer la base
+        <Link href="/explorer/fiches" className="inline-flex items-center gap-1 text-[14px] text-(--grey) hover:text-(--violet)">
+          <ArrowLeft className="size-4" aria-hidden /> Toutes les fiches
         </Link>
         <p className="mt-6 text-[13px] font-semibold tracking-wide text-(--violet) uppercase">
           {[typeLabel(x.type as EntityType), x.category].filter(Boolean).join(" · ")}

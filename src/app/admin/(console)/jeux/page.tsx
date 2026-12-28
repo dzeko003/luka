@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { DatasetActions } from "@/components/admin/dataset-actions";
+import { DatasetDescription } from "@/components/admin/dataset-description";
 import { dateTime, int } from "@/components/admin/format";
 import { Badge, PageTitle } from "@/components/admin/ui";
 import { requireConsoleAdmin } from "@/lib/auth";
 import { publicDatasetsPerDay } from "@/lib/config";
-import { type DatasetStatus, listDatasets } from "@/lib/jeux";
+import { THEMES, isTheme } from "@/lib/demandes-publiques";
+import { autoDescription, type DatasetStatus, listDatasets } from "@/lib/jeux";
 
 export const metadata: Metadata = { title: "Jeux de données" };
 
@@ -20,13 +22,22 @@ const STATES: Record<DatasetStatus, { label: string; tone: "neutral" | "info" | 
 export default async function Page() {
   await requireConsoleAdmin();
   const list = await listDatasets();
+  // Description proposée pour les jeux terminés qui n'en ont pas encore
+  const proposed = new Map(
+    await Promise.all(
+      list
+        .filter((x) => (x.state === "a_relire" || x.state === "publie") && x.collecteId && !x.description)
+        .map(async (x) => [x.position, await autoDescription({ theme: x.theme, collecteId: x.collecteId!, columns: x.columns ?? [] })] as const),
+    ),
+  );
   const by = (s: DatasetStatus) => list.filter((x) => x.state === s).length;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <PageTitle title="Jeux de données publics" count={list.length}>
         Les demandes de la liste sont lancées une à une au nom du compte « Luka » ({publicDatasetsPerDay} par jour au plus). Ouvre une
-        collecte terminée pour relire ses lignes, puis publie-la : elle se télécharge alors en CSV depuis Explorer.
+        collecte terminée pour relire ses lignes, corrige sa description si besoin, puis publie-la : elle apparaît alors dans le
+        catalogue d&apos;Explorer, téléchargeable en CSV.
       </PageTitle>
 
       <p className="flex flex-wrap gap-2 text-[12.5px]">
@@ -63,6 +74,10 @@ export default async function Page() {
                   )}
                   {x.title && x.title !== x.request && <span className="mt-0.5 block text-[12px] text-muted">{x.request}</span>}
                   {x.error && !x.collecteId && <span className="mt-0.5 block text-[12px] text-danger">Dernier essai : {x.error}</span>}
+                  {isTheme(x.theme) && <span className="mt-0.5 block text-[12px] text-muted">{THEMES[x.theme]}</span>}
+                  {(x.state === "a_relire" || x.state === "publie") && (
+                    <DatasetDescription position={x.position} saved={x.description} proposed={proposed.get(x.position) ?? ""} />
+                  )}
                   {x.state === "publie" && x.slug && (
                     <Link href={`/explorer/jeux-de-donnees/${x.slug}`} className="mt-0.5 block text-[12px] text-muted underline underline-offset-2">
                       Page publique
@@ -72,7 +87,10 @@ export default async function Page() {
                 <td className="px-3 py-2">
                   <Badge tone={STATES[x.state].tone}>{STATES[x.state].label}</Badge>
                 </td>
-                <td className="px-3 py-2 text-right tabular-nums">{x.collecteId ? int(x.rows) : "—"}</td>
+                <td className="px-3 py-2 text-right tabular-nums">
+                  {x.collecteId ? int(x.rows) : "—"}
+                  {x.state === "publie" && <span className="block text-[11.5px] text-muted">{int(x.downloads)} téléch.</span>}
+                </td>
                 <td className="px-3 py-2 whitespace-nowrap text-muted">{x.launchedAt ? dateTime.format(x.launchedAt) : "—"}</td>
                 <td className="px-3 py-2">
                   <DatasetActions position={x.position} state={x.state} />
