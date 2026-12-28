@@ -3,6 +3,7 @@ import { db, schema } from "@/db";
 import type { LogEntry } from "@/db/schema";
 import { limits } from "./config";
 import { runCollecte } from "./engine";
+import { queuePublicDatasets } from "./jeux";
 import { queueDueRefreshes, refreshReset } from "./refresh";
 import { reportError } from "./monitoring";
 import { isReverifyHour, reverifyBase } from "./reverify";
@@ -133,6 +134,9 @@ export function startWorker() {
         lastRecovery = Date.now();
         await recoverDead();
         await queueDueRefreshes();
+        // Jeux de données publics : la demande suivante de la liste, si aucune n'est en cours. Sans attendre :
+        // préparer ses colonnes demande l'IA, qui peut tarder, et la file des utilisateurs ne doit pas patienter.
+        if (!w.draining) void queuePublicDatasets().catch((e) => reportError(e, { where: "worker.jeux" }));
       }
       // La nuit, toutes les 10 minutes, sans faire attendre les collectes : revérification de la base commune,
       // puis remplissage depuis OpenStreetMap
