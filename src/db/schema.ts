@@ -329,6 +329,23 @@ export const kbSightings = pgTable(
   (t) => [primaryKey({ columns: [t.entityId, t.origin] })],
 );
 
+/**
+ * Remplissage de la base depuis OpenStreetMap : une ligne par ville et catégorie, avec la date du dernier passage.
+ * Chaque paire est reprise une fois par mois, la nuit, pour ajouter les lieux apparus sur la carte.
+ */
+export const kbSeeds = pgTable(
+  "kb_seeds",
+  {
+    city: text("city").notNull(),
+    category: text("category").notNull(), // code de la liste fermée (categories.ts)
+    seededAt: timestamp("seeded_at"), // dernier passage tenté (null : jamais)
+    found: integer("found").notNull().default(0), // lieux trouvés sur la carte au dernier passage
+    added: integer("added").notNull().default(0), // fiches créées
+    matched: integer("matched").notNull().default(0), // lieux rapprochés d'une fiche déjà connue sous un autre nom
+  },
+  (t) => [primaryKey({ columns: [t.city, t.category] })],
+);
+
 /** Liens entre fiches : une personne est l'auteur d'une publication, membre d'une organisation… */
 export const entityLinks = pgTable(
   "entity_links",

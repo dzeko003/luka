@@ -90,10 +90,12 @@ async function findZone(query: string): Promise<Zone | null> {
   const url = `${openData.nominatimUrl}/search?${new URLSearchParams({ q: query, format: "jsonv2", limit: "5", "accept-language": "fr" })}`;
   const res = await fetch(url, { headers: { "User-Agent": openData.userAgent }, signal: AbortSignal.timeout(20_000) });
   if (!res.ok) throw new Error(`Recherche de la zone « ${query} » en échec (${res.status})`);
-  const results = (await res.json()) as { osm_type: string; osm_id: number; lat: string; lon: string; display_name: string; name?: string; class: string }[];
+  // Le format jsonv2 range la classe sous « category » (« class » dans les autres formats)
+  const results = (await res.json()) as { osm_type: string; osm_id: number; lat: string; lon: string; display_name: string; name?: string; category?: string; class?: string }[];
   if (!results.length) return null;
   // Un contour administratif permet de chercher dans toute la ville ; sinon on cherche autour du point
-  const best = results.find((r) => r.osm_type === "relation" && r.class === "boundary") ?? results.find((r) => r.osm_type === "relation") ?? results[0];
+  const boundary = (r: (typeof results)[number]) => r.osm_type === "relation" && (r.category ?? r.class) === "boundary";
+  const best = results.find(boundary) ?? results.find((r) => r.osm_type === "relation") ?? results[0];
   return {
     label: (best.name || best.display_name.split(",")[0]).replace(/\s*\(.*\)$/, ""),
     areaId: best.osm_type === "relation" ? 3_600_000_000 + best.osm_id : null,

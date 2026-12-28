@@ -108,6 +108,22 @@ export const openData = {
   userAgent: process.env.CRAWLER_USER_AGENT || "Luka/1.0 (collecte de donnees ouvertes)",
 };
 
+/**
+ * Remplissage de la base, la nuit, depuis OpenStreetMap : villes parcourues (séparées par des virgules ;
+ * vide pour désactiver) et paires ville-catégorie traitées par passage de dix minutes.
+ */
+export const seed = {
+  cities: (process.env.SEED_CITIES ?? "Brazzaville,Pointe-Noire")
+    .split(",")
+    .map((c) => c.trim())
+    .filter(Boolean),
+  perPass: num(process.env.SEED_PER_PASS, 2),
+};
+
+/** Pays ajouté au nom d'une ville pour la trouver sur la carte (« Pointe-Noire » existe aussi en Guadeloupe). */
+export const mapCountry = process.env.MAP_COUNTRY?.trim() || "Congo";
+export const cityOnMap = (city: string) => (mapCountry ? `${city}, ${mapCountry}` : city);
+
 export type Tier = "free" | "premium";
 /** Limites de la formule d'une collecte ou d'un utilisateur. */
 export const tierLimits = (tier: string | null | undefined) => (tier === "premium" ? limits.premium : limits.free);

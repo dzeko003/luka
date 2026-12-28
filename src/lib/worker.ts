@@ -6,6 +6,7 @@ import { runCollecte } from "./engine";
 import { queueDueRefreshes, refreshReset } from "./refresh";
 import { reportError } from "./monitoring";
 import { isReverifyHour, reverifyBase } from "./reverify";
+import { seedBase } from "./seed";
 
 /**
  * File d'attente des collectes, stockée dans PostgreSQL (aucun service en plus).
@@ -133,13 +134,20 @@ export function startWorker() {
         await recoverDead();
         await queueDueRefreshes();
       }
-      // Revérification de la base commune, la nuit, toutes les 10 minutes, sans faire attendre les collectes
+      // La nuit, toutes les 10 minutes, sans faire attendre les collectes : revérification de la base commune,
+      // puis remplissage depuis OpenStreetMap
       if (!w.draining && isReverifyHour() && Date.now() - lastReverify > 10 * 60_000) {
         lastReverify = Date.now();
-        void reverifyBase().catch((e) => {
-          console.error("[revérification]", (e as Error).message);
-          reportError(e, { where: "worker.reverify" });
-        });
+        void reverifyBase()
+          .catch((e) => {
+            console.error("[revérification]", (e as Error).message);
+            reportError(e, { where: "worker.reverify" });
+          })
+          .then(() => seedBase())
+          .catch((e) => {
+            console.error("[remplissage]", (e as Error).message);
+            reportError(e, { where: "worker.seed" });
+          });
       }
       while (!w.draining && w.running < limits.workerConcurrency) {
         const id = await claimNext();

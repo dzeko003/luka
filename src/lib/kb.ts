@@ -72,7 +72,8 @@ function mergeFields(old: Record<string, KbValue>, incoming: Record<string, KbVa
   for (const [f, val] of Object.entries(incoming)) {
     const cur = fields[f];
     if (!cur) fields[f] = val;
-    else if (sameValue(cur.v, val.v)) fields[f] = { ...cur, n: count ? cur.n + 1 : cur.n, at: now };
+    // Une valeur retrouvée garde sa source d'origine, et reçoit le lien de la nouvelle si elle n'en avait pas
+    else if (sameValue(cur.v, val.v)) fields[f] = { ...cur, n: count ? cur.n + 1 : cur.n, at: now, url: cur.url ?? val.url };
     else if (cur.n <= 1 || Date.now() - Date.parse(cur.at) > STALE_MS) fields[f] = val;
   }
   return fields;

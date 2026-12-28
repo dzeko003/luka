@@ -2,6 +2,7 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { KbValue } from "@/db/schema";
 import { categoryFilters, categoryOf, type CategoryCode } from "./categories";
+import { cityOnMap } from "./config";
 import { worksStatus } from "./connectors/openalex";
 import { osmPlacesByUrl, searchOsmPlaces } from "./connectors/osm";
 import type { Place } from "./connectors/places";
@@ -119,7 +120,7 @@ async function reverifyPlaces(t: Tally) {
       continue;
     }
     try {
-      const places = await searchOsmPlaces([g.city], categoryFilters([g.code]), 2000, quiet);
+      const places = await searchOsmPlaces([cityOnMap(g.city)], categoryFilters([g.code]), 2000, quiet);
       const byKey = new Map<string, Place>();
       for (const p of places) if (p.fields.nom) byKey.set(kbKey(String(p.fields.nom), g.city), p);
       for (const x of g.list) {
