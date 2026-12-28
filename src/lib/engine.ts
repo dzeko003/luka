@@ -12,7 +12,7 @@ import { reverseGeocode } from "./connectors/reverse";
 import { tavilyConnector } from "./connectors/tavily";
 import { readWebsiteContacts, type WebsiteContacts } from "./connectors/website";
 import type { SourceDocument } from "./connectors/types";
-import { chatJson } from "./llm";
+import { chatJson, LlmError } from "./llm";
 import { isSystemEmail } from "./jeux";
 import { collecteMail, sendMail } from "./mailer";
 import { notify } from "./notifications";
@@ -1313,7 +1313,15 @@ export async function runCollecte(collecteId: string) {
       for (let i = 0; i < docs.length && found.size < c.maxRows; i += 2) {
         const batch = docs.slice(i, i + 2);
         try {
-          const rowsOut = await extractRows(c, batch, c.maxRows - found.size);
+          let rowsOut: ExtractedRow[];
+          try {
+            rowsOut = await extractRows(c, batch, c.maxRows - found.size);
+          } catch (e) {
+            // Deux pages trop longues ensemble pour le fournisseur : chacune est lue seule
+            if (!(e instanceof LlmError && e.status === 413 && batch.length > 1)) throw e;
+            rowsOut = [];
+            for (const doc of batch) rowsOut.push(...(await extractRows(c, [doc], c.maxRows - found.size - rowsOut.length).catch(() => [])));
+          }
           found.add(rowsOut);
           await setProgress(c.id, 35 + (50 * (i + batch.length)) / docs.length);
           await addLog(c.id, `Pages ${i + 1}–${i + batch.length} : ${rowsOut.length} ligne(s) extraite(s)`);
