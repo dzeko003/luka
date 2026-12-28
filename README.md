@@ -4,81 +4,107 @@
 
 Luka est une plateforme de collecte de données. Tu décris en français ce que tu cherches
 (« les arrondissements de Brazzaville avec leur maire », « les villes du Cameroun »…),
-Luka propose les colonnes du tableau, cherche sur le web, extrait les données avec une IA
+Luka propose les colonnes du tableau, cherche dans les sources ouvertes et sur le web, extrait les données
 et te les présente **avec la source de chaque ligne**. Tu vérifies, puis tu exportes.
 
-## Fonctionnalités (MVP)
+## Fonctionnalités
 
-- Comptes : email et mot de passe, Google (facultatif), captcha Cloudflare Turnstile (facultatif)
-- Collecte décrite en langage naturel, avec des colonnes suggérées par l'IA et modifiables
-- Recherche web (Tavily) → lecture des pages → extraction selon le schéma, sans rien inventer
-- Sans clé de recherche web : réponse tirée des connaissances du modèle, signalée « à vérifier » et à confiance plafonnée
-- Fusion des doublons, conversion des nombres, niveau de confiance par ligne
-- Vérification ligne par ligne (valider / rejeter) et correction des cases (double-clic)
-- Export CSV (compatible Excel en français) et JSON
-- Notifications dans l'application
-- Garde-fous : quota de collectes par jour et par utilisateur, une collecte à la fois,
-  plafond global d'appels IA par jour, limite de tentatives de connexion par IP,
-  journal de chaque appel IA (`llm_usage`)
+**Collectes**
+- Demande décrite en français, avec des colonnes suggérées et modifiables
+- Sources structurées d'abord, recherche web ensuite pour compléter :
+  - **lieux** : base commune, OpenStreetMap, Wikidata ; Google Maps en Premium ;
+  - **publications** : OpenAlex ;
+  - **statistiques** : FAOSTAT, Banque mondiale, OMS ;
+  - **organisations et personnalités** : Wikidata ;
+  - **reste** : recherche web (Tavily), puis lecture des pages et extraction selon le tableau, sans rien inventer.
+- Contacts complétés depuis les sites des établissements (e-mail, téléphone, réseaux sociaux) ; pages Facebook et Instagram en Premium
+- Fusion des doublons, conversion des nombres, source et niveau de confiance pour chaque ligne
+- Vérification ligne par ligne (valider, rejeter, corriger une case), export CSV (compatible Excel en français) et JSON
+- Enrichissement d'un fichier Excel ou CSV importé, collectes actualisées à intervalle régulier, annulation d'une collecte lancée
+- File d'attente : les collectes tournent dans un travailleur séparé et reprennent si le serveur redémarre
+
+**Base commune**
+- Les lignes validées des collectes partagées alimentent une base publique de lieux, organisations, personnes et publications
+- Chaque valeur garde sa source, sa date et le nombre d'origines distinctes qui l'ont confirmée
+- Revérification de nuit à la source (OpenStreetMap, Wikidata, OpenAlex) ; la confiance baisse avec l'âge d'une fiche
+- Explorateur et fiches publiques (`/explorer`, `/fiches/…`), corrections et demandes de retrait proposées par les visiteurs
+  connectés, contributions de fichiers, modération dans la console
+
+**Comptes et garde-fous**
+- E-mail et mot de passe avec activation par lien, Google (facultatif), captcha Cloudflare Turnstile (facultatif)
+- Formule gratuite (partage dans la base commune obligatoire) et Premium (collectes privées possibles, plus de lignes)
+- Quotas par utilisateur, plafond global d'appels au modèle par jour, fournisseurs de secours quand un modèle est saturé,
+  journal de chaque appel (`llm_usage`)
+- Console d'administration protégée par un second facteur (Google Authenticator)
 
 ## Démarrer en local
 
-Prérequis : Node.js ≥ 22 et Docker.
+Prérequis : Node.js 22 ou plus récent, et Docker.
 
 ```bash
 npm install
 cp .env.example .env.local      # puis remplir les clés (voir ci-dessous)
 npm run db:up                   # PostgreSQL local (port 5544)
-npm run db:push                 # crée les tables
+node scripts/migrate.mjs        # crée les tables
 npm run dev                     # http://localhost:3000
 ```
 
-### Clés à obtenir (offres gratuites)
+### Clés
 
-| Variable | Où l'obtenir |
-|---|---|
-| `LLM_API_KEY` | https://console.groq.com → API Keys (ou OpenRouter, Cerebras…) |
-| `TAVILY_API_KEY` | https://tavily.com → Dashboard |
-| `GOOGLE_CLIENT_ID/SECRET` | Google Cloud Console → Identifiants OAuth (facultatif) |
-| `NEXT_PUBLIC_TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | Cloudflare → Turnstile (facultatif) |
+Seule la clé du modèle est indispensable. Sans les autres, la source ou la fonction correspondante est simplement
+désactivée. Le détail de chaque variable est dans `.env.example`.
 
-Pour changer de fournisseur d'IA, il suffit de modifier `LLM_BASE_URL`, `LLM_MODEL` et
-`LLM_API_KEY` : toute API compatible OpenAI fonctionne (Groq, OpenRouter, Cerebras,
-Mistral, Ollama…).
+| Variable | Rôle | Où l'obtenir |
+|---|---|---|
+| `LLM_API_KEY` (+ `LLM_BASE_URL`, `LLM_MODEL`) | Modèle de langage, indispensable | https://console.groq.com (ou toute API compatible OpenAI) |
+| `TAVILY_API_KEY` | Recherche web | https://tavily.com |
+| `OPENALEX_API_KEY` | Publications scientifiques | https://openalex.org/settings/api |
+| `FAOSTAT_USER` / `FAOSTAT_PASSWORD` | Production agricole et animale | Compte FAOSTAT gratuit |
+| `APIFY_TOKEN` | Google Maps, Facebook, Instagram (Premium) | https://apify.com |
+| `GOOGLE_CLIENT_ID` / `SECRET` | Connexion avec Google | Google Cloud Console → Identifiants OAuth |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | Captcha | Cloudflare → Turnstile |
+| `SMTP_*`, `MAIL_FROM` | E-mails (activation, fin de collecte) | Ton fournisseur d'e-mail |
+| `SENTRY_DSN` | Suivi des erreurs | https://sentry.io |
 
-## Déployer (Vercel + Supabase)
+Pour changer de modèle, il suffit de modifier `LLM_BASE_URL`, `LLM_MODEL` et `LLM_API_KEY` : toute API compatible
+OpenAI fonctionne (Groq, OpenRouter, Cerebras, Mistral, Ollama…). Des fournisseurs de secours (`LLM_2_*`, `LLM_3_*`…)
+prennent le relais quand le premier atteint sa limite.
 
-1. Crée un projet Supabase et copie l'URL de connexion **Session pooler** dans `DATABASE_URL`.
-2. Applique le schéma : `DATABASE_URL=… npm run db:migrate` (fichiers dans `drizzle/`).
-3. Importe le dépôt dans Vercel, ajoute les variables d'environnement et mets
-   `BETTER_AUTH_URL` à l'URL publique du site.
+## Production
+
+Luka tourne dans Docker sur un serveur, derrière Traefik : un conteneur pour le site, un pour le travailleur, PostgreSQL,
+et une sauvegarde chiffrée chaque nuit hors du serveur. Fusionner une PR sur `main` suffit : la CI vérifie le code, puis
+le déploiement publie les images et met le site à jour, avec retour automatique à la version précédente en cas d'échec.
+
+Tout est décrit dans [deploy/README.md](deploy/README.md).
 
 ## Architecture
 
 ```
 src/
-  app/                    pages (accueil, connexion, tableau de bord, collectes) et routes API
-  components/             interface (formulaire de collecte, tableau de résultats, notifications…)
-  db/schema.ts            tables : user/session/account/verification, collectes, rows, llm_usage, notifications
-  lib/engine.ts           moteur : planifier les recherches → chercher → extraire → fusionner
-  lib/llm.ts              client IA compatible OpenAI (réessais automatiques sur 429)
-  lib/connectors/         sources de données (Tavily pour l'instant)
+  app/                    pages (site public, application, console d'administration) et routes API
+  components/             interface (formulaire de collecte, tableau de résultats, fiches, console…)
+  db/schema.ts            tables : comptes, collectes, lignes, base commune (kb_entities…), corrections, llm_usage…
+  lib/engine.ts           moteur : analyser la demande → sources structurées → recherche web → extraire → fusionner
+  lib/worker.ts           file d'attente des collectes, actualisations, revérification de nuit
+  lib/kb.ts               base commune : ajout, fusion des valeurs, recherche, confiance
+  lib/reverify.ts         revérification des fiches à leur source
+  lib/llm.ts              client du modèle, compatible OpenAI (réessais, fournisseurs de secours)
+  lib/connectors/         sources : OpenStreetMap, Wikidata, OpenAlex, statistiques, Tavily, sites web, Apify
   lib/quotas.ts           limites et garde-fous
   lib/config.ts           paramètres lus depuis l'environnement
+qualite/                  examen de qualité des collectes (npm run qualite)
+deploy/                   production : compose.yaml, déploiement, sauvegarde
 ```
 
-**Ajouter une source** (Wikidata, OpenStreetMap, fichiers PDF/Excel…) : créer un connecteur
-qui respecte l'interface `Connector` de `src/lib/connectors/types.ts`.
+**Ajouter une source** : créer un connecteur qui respecte l'interface `Connector` de `src/lib/connectors/types.ts`.
 
 ## Feuille de route
 
-- **V2** : formule premium avec un modèle plus puissant (recherche approfondie), système de crédits, suivi des coûts,
-  connecteurs Wikidata et OpenStreetMap, carte, export Excel
-- **V3** : paiement Mobile Money (MTN / Airtel), modèles de collecte réutilisables, tableau de bord
-  administrateur, envoi vers une base externe ou un webhook, collectes planifiées
-
-> Les collectes tournent en arrière-plan grâce à `after()` de Next.js (5 minutes maximum).
-> Pour des collectes plus longues, il faudra une vraie file de tâches (Inngest, Trigger.dev…).
+- Paiement Premium par Mobile Money (MTN, Airtel)
+- Export Excel et carte des résultats
+- Remplissage de la base commune directement depuis les sources ouvertes, dédoublonnage des lieux par position et téléphone
+- Modèles de collecte réutilisables, envoi vers une base externe ou un webhook
 
 ## Contribuer
 

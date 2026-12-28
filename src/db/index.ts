@@ -7,7 +7,7 @@ if (!url) throw new Error("DATABASE_URL manquante (voir .env.example)");
 
 // Une seule connexion réutilisée en dev (rechargements à chaud)
 const globalForDb = globalThis as unknown as { lukaSql?: ReturnType<typeof postgres> };
-// prepare: false → compatible avec le pooler Supabase (mode transaction)
+// prepare: false → compatible avec un pooler de connexions en mode transaction (PgBouncer…)
 const sql = globalForDb.lukaSql ?? postgres(url, { prepare: false, max: 5 });
 if (process.env.NODE_ENV !== "production") globalForDb.lukaSql = sql;
 
