@@ -120,6 +120,12 @@ export const seed = {
   perPass: num(process.env.SEED_PER_PASS, 2),
 };
 
+/** Jeux de données publics : demandes de la liste lancées par jour (0 pour arrêter). */
+export const publicDatasetsPerDay = (() => {
+  const n = Number(process.env.PUBLIC_DATASETS_PER_DAY ?? 10);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 10;
+})();
+
 /** Pays ajouté au nom d'une ville pour la trouver sur la carte (« Pointe-Noire » existe aussi en Guadeloupe). */
 export const mapCountry = process.env.MAP_COUNTRY?.trim() || "Congo";
 export const cityOnMap = (city: string) => (mapCountry ? `${city}, ${mapCountry}` : city);

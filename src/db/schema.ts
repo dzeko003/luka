@@ -330,6 +330,22 @@ export const kbSightings = pgTable(
 );
 
 /**
+ * Jeux de données publics (src/lib/demandes-publiques.ts) : chaque demande est lancée au nom du compte « Luka »,
+ * puis publiée dans Explorer, en CSV, une fois relue par l'administrateur.
+ */
+export const publicDatasets = pgTable("public_datasets", {
+  position: integer("position").primaryKey(), // numéro de la demande dans la liste, à partir de 1
+  request: text("request").notNull(),
+  collecteId: uuid("collecte_id").references(() => collectes.id, { onDelete: "set null" }),
+  launchedAt: timestamp("launched_at"),
+  triedAt: timestamp("tried_at"), // dernier essai de lancement (un échec est retenté une heure plus tard)
+  error: text("error"),
+  slug: text("slug").unique(), // adresse publique, fixée à la première publication
+  publishedAt: timestamp("published_at"),
+  publishedBy: text("published_by").references(() => user.id, { onDelete: "set null" }),
+});
+
+/**
  * Remplissage de la base depuis OpenStreetMap : une ligne par ville et catégorie, avec la date du dernier passage.
  * Chaque paire est reprise une fois par mois, la nuit, pour ajouter les lieux apparus sur la carte.
  */

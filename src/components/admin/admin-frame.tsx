@@ -1,6 +1,6 @@
 "use client";
 
-import { Database, ExternalLink, HeartHandshake, LayoutDashboard, ListChecks, LogOut, Menu, PencilLine, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
+import { Database, Download, ExternalLink, HeartHandshake, LayoutDashboard, ListChecks, LogOut, Menu, PencilLine, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
@@ -15,6 +15,7 @@ const nav = [
   { href: "/admin/contributions", label: "Contributions", icon: HeartHandshake },
   { href: "/admin/corrections", label: "Corrections", icon: PencilLine },
   { href: "/admin/base", label: "Base Luka", icon: Database },
+  { href: "/admin/jeux", label: "Jeux de données", icon: Download },
   { href: "/admin/reglages", label: "Réglages", icon: SlidersHorizontal },
 ];
 

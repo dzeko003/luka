@@ -13,6 +13,7 @@ import { tavilyConnector } from "./connectors/tavily";
 import { readWebsiteContacts, type WebsiteContacts } from "./connectors/website";
 import type { SourceDocument } from "./connectors/types";
 import { chatJson } from "./llm";
+import { isSystemEmail } from "./jeux";
 import { collecteMail, sendMail } from "./mailer";
 import { notify } from "./notifications";
 import { CATEGORIES, CATEGORY_CODES, categoriesIn, categoryFilters, categoryOfOsm, type CategoryCode, isCategory } from "./categories";
@@ -1112,7 +1113,8 @@ export async function mailCollecteEnd(c: CollecteRecord, outcome: { rows?: numbe
       .select({ email: schema.user.email, name: schema.user.name })
       .from(schema.user)
       .where(eq(schema.user.id, c.userId));
-    if (!u) return;
+    // Le compte « Luka » des jeux de données publics n'a pas de boîte aux lettres
+    if (!u || isSystemEmail(u.email)) return;
     const base = (process.env.BETTER_AUTH_URL || "http://localhost:3000").replace(/\/$/, "");
     await sendMail({ to: u.email, ...collecteMail(u.name, `${base}/collectes/${c.id}`, { title: c.title, ...outcome }) });
   } catch (e) {

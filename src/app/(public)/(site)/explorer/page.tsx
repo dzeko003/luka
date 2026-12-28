@@ -1,7 +1,9 @@
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { DatasetList } from "@/components/dataset-list";
 import { ficheHref, OSM_ATTRIBUTION, PAGE_SIZE, searchFiches, typeLabel } from "@/lib/fiches";
+import { countPublishedDatasets, publishedDatasets } from "@/lib/jeux";
 import { ENTITY_LABELS, ENTITY_TYPES, type EntityType, isEntityType } from "@/lib/kb-fields";
 
 export const metadata: Metadata = {
@@ -19,7 +21,12 @@ export default async function Page({ searchParams }: PageProps<"/explorer">) {
   const type = isEntityType(sp.type) ? sp.type : undefined;
   const city = typeof sp.ville === "string" ? sp.ville.trim().slice(0, 80) : "";
   const page = Number(typeof sp.page === "string" ? sp.page : 1) || 1;
-  const { rows, total, counts, cities } = await searchFiches({ q, type, city: city || undefined, page });
+  const [{ rows, total, counts, cities }, datasets, datasetCount] = await Promise.all([
+    searchFiches({ q, type, city: city || undefined, page }),
+    // Les jeux de données à télécharger ne s'affichent que sur la première page, sans recherche en cours
+    !q && !type && !city && page === 1 ? publishedDatasets(5) : Promise.resolve([]),
+    countPublishedDatasets(),
+  ]);
   const all = Object.values(counts).reduce((n, v) => n + (v ?? 0), 0);
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
@@ -41,6 +48,23 @@ export default async function Page({ searchParams }: PageProps<"/explorer">) {
           {int(all)} fiches sur des lieux, organisations, chercheurs et publications, réunies à partir de sources ouvertes (OpenStreetMap,
           OpenAlex, Wikidata) et de contributions vérifiées. Chaque fiche indique ses sources.
         </p>
+
+        {datasets.length > 0 && (
+          <section className="mt-10" aria-labelledby="jeux">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 id="jeux" className="text-[20px] font-semibold">
+                Jeux de données à télécharger
+              </h2>
+              {datasetCount > datasets.length && (
+                <Link href="/explorer/jeux-de-donnees" className="text-[14px] text-(--violet) hover:underline">
+                  Voir les {int(datasetCount)} jeux de données
+                </Link>
+              )}
+            </div>
+            <p className="mt-1 mb-3 text-[14px] text-(--grey)">Des listes prêtes à l&apos;emploi, relues par l&apos;équipe, à ouvrir dans Excel.</p>
+            <DatasetList list={datasets} />
+          </section>
+        )}
 
         <form action="/explorer" className="mt-8 flex max-w-[760px] gap-2" role="search">
           {type && <input type="hidden" name="type" value={type} />}
