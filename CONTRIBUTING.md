@@ -64,8 +64,8 @@ sans elles, les sources correspondantes sont simplement désactivées. Ne commit
 
 ## Signaler une faille de sécurité
 
-N'ouvre pas d'issue publique. Écris à l'adresse de contact indiquée dans les conditions d'utilisation du site, en
-décrivant le problème et comment le reproduire. Nous te répondrons avant toute publication.
+N'ouvre pas d'issue publique. Signale-la en privé depuis l'onglet **Security** du dépôt, comme expliqué dans
+[SECURITY.md](SECURITY.md).
 
 ## Licence des contributions
 
